@@ -1,0 +1,10 @@
+node_modules
+android
+ios
+.expo
+dist
+coverage
+.playwright-mcp
+package-lock.json
+design/*.html
+*.md
