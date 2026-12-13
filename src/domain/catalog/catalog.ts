@@ -32,3 +32,16 @@ export const CATALOG_PACKAGES: ReadonlySet<string> = new Set(APP_CATALOG.flatMap
 export function suggestInstalled(installed: ReadonlySet<string>): CatalogApp[] {
   return APP_CATALOG.filter((app) => app.packages.some((p) => installed.has(p)));
 }
+
+/**
+ * A friendly name for a package: the name the user's phone gave it, else the starter catalog's name, else the last
+ * part of the package id. Package ids themselves are never shown or sent anywhere.
+ */
+export function displayName(packageName: string, known?: ReadonlyMap<string, string>): string {
+  const fromPhone = known?.get(packageName);
+  if (fromPhone) return fromPhone;
+  const fromCatalog = APP_CATALOG.find((app) => app.packages.includes(packageName));
+  if (fromCatalog) return fromCatalog.name;
+  const segment = packageName.split('.').pop() ?? packageName;
+  return segment.charAt(0).toUpperCase() + segment.slice(1);
+}

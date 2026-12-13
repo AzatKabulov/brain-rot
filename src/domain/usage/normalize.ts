@@ -1,7 +1,14 @@
 /**
- * Raw Android usage events → one contiguous observation timeline, visits, and openings.
+ * Raw Android usage events → one contiguous observation timeline.
  * Pure: no React Native imports. Rules: docs/CONDITION_MODEL.md §3.
+ *
+ * The normalizer works in windows. Its state at the end of one window (`finalState`) starts the next, so
+ * ingestion never needs to look back arbitrarily far to know whether the screen was on or which app was in front.
  */
+import { assignVisits } from './visits';
+import type { AppUsage, ObservationInterval, ObservationKind, Visit } from './types';
+
+export type { AppUsage, ObservationInterval, ObservationKind, Visit };
 
 export type RawUsageEvent = {
   packageName: string;
@@ -10,54 +17,112 @@ export type RawUsageEvent = {
   timestamp: number;
 };
 
-export type ObservationKind = 'use' | 'untracked' | 'rest' | 'gap';
-
-export type ObservationInterval = {
-  start: number;
-  end: number;
-  kind: ObservationKind;
-  packageName?: string;
+/** What the normalizer knows about the phone at an instant. Serializable, so ingestion can persist it. */
+export type NormalizerState = {
+  /** null until the first evidence arrives. */
+  screenOn: boolean | null;
+  locked: boolean;
+  shutdown: boolean;
+  /** Packages with a resumed activity, and the activity classes that are resumed. */
+  resumed: [string, string[]][];
+  /** Packages by most recent resume, newest last. */
+  order: string[];
 };
 
-export type Visit = {
-  packageName: string;
-  start: number;
-  end: number;
-  /** Foreground time inside the visit; short merged interruptions are excluded. */
-  activeMs: number;
-  isOpening: boolean;
-  /** The visit was already in progress at the start of the window. */
-  truncated: boolean;
+export const EMPTY_STATE: NormalizerState = { screenOn: null, locked: false, shutdown: false, resumed: [], order: [] };
+
+/** Which apps count as tracked, and when that changed. Changes apply from the moment they were made. */
+export type TrackedSelection = {
+  isTracked(packageName: string, at: number): boolean;
+  /** Instants in the open interval (from, to) when the selection changed. */
+  changeTimes(from: number, to: number): number[];
 };
 
-export type AppUsage = { activeMs: number; visits: number; openings: number };
+export function constantSelection(packages: ReadonlySet<string>): TrackedSelection {
+  return { isTracked: (pkg) => packages.has(pkg), changeTimes: () => [] };
+}
 
-export type NormalizedUsage = {
-  intervals: ObservationInterval[];
-  visits: Visit[];
-  perApp: Record<string, AppUsage>;
-  totals: Record<ObservationKind, number>;
-};
+export type SelectionChange = { packageName: string; action: 'add' | 'remove'; effectiveAt: number };
+
+/** Builds a selection from its change history (an app is tracked from an `add` until the next `remove`). */
+export function selectionFromChanges(changes: readonly SelectionChange[]): TrackedSelection {
+  const byPackage = new Map<string, SelectionChange[]>();
+  for (const c of [...changes].sort((a, b) => a.effectiveAt - b.effectiveAt)) {
+    const list = byPackage.get(c.packageName) ?? [];
+    list.push(c);
+    byPackage.set(c.packageName, list);
+  }
+  const times = [...new Set(changes.map((c) => c.effectiveAt))].sort((a, b) => a - b);
+  return {
+    isTracked(pkg, at) {
+      const list = byPackage.get(pkg);
+      if (!list) return false;
+      let tracked = false;
+      for (const c of list) {
+        if (c.effectiveAt > at) break;
+        tracked = c.action === 'add';
+      }
+      return tracked;
+    },
+    changeTimes: (from, to) => times.filter((t) => t > from && t < to),
+  };
+}
 
 export type NormalizeOptions = {
   from: number;
   to: number;
-  tracked: ReadonlySet<string>;
+  tracked: ReadonlySet<string> | TrackedSelection;
+  /**
+   * The state at `from`. When given, events before `from` are ignored. When absent, the state starts empty at the
+   * first event, and time before any evidence is a gap.
+   */
+  initialState?: NormalizerState;
   /** Interruptions of the same app up to this long continue the visit (proposed 10 s). */
   mergeToleranceMs?: number;
   /** A visit becomes an opening once it lasts this long (decided: 60 s). */
   openingMs?: number;
 };
 
+export type NormalizedUsage = {
+  /** Contiguous and covering [from, to). */
+  intervals: ObservationInterval[];
+  /** The state at `to`, to start the next window. */
+  finalState: NormalizerState;
+  /** Visits and per-app totals inside this window, for debugging and the dev screens. */
+  visits: Visit[];
+  perApp: Record<string, AppUsage>;
+  totals: Record<ObservationKind, number>;
+};
+
 type State = {
-  screenOn: boolean | null; // null until the first evidence
+  screenOn: boolean | null;
   locked: boolean;
   shutdown: boolean;
   resumed: Map<string, Set<string>>;
-  order: string[]; // packages by most recent resume, newest last
+  order: string[];
 };
 
 type Observation = { kind: ObservationKind; packageName?: string };
+
+function toState(s: NormalizerState): State {
+  return {
+    screenOn: s.screenOn,
+    locked: s.locked,
+    shutdown: s.shutdown,
+    resumed: new Map(s.resumed.map(([pkg, classes]) => [pkg, new Set(classes)])),
+    order: [...s.order],
+  };
+}
+
+function fromState(s: State): NormalizerState {
+  return {
+    screenOn: s.screenOn,
+    locked: s.locked,
+    shutdown: s.shutdown,
+    resumed: [...s.resumed].map(([pkg, classes]) => [pkg, [...classes]]),
+    order: [...s.order],
+  };
+}
 
 function topPackage(state: State): string | null {
   for (let i = state.order.length - 1; i >= 0; i--) {
@@ -66,12 +131,12 @@ function topPackage(state: State): string | null {
   return null;
 }
 
-function observe(state: State, tracked: ReadonlySet<string>): Observation {
+function observe(state: State, at: number, tracked: TrackedSelection): Observation {
   if (state.shutdown || state.screenOn === null) return { kind: 'gap' };
   if (!state.screenOn) return { kind: 'rest' };
   if (state.locked) return { kind: 'untracked' };
   const top = topPackage(state);
-  if (top !== null && tracked.has(top)) return { kind: 'use', packageName: top };
+  if (top !== null && tracked.isTracked(top, at)) return { kind: 'use', packageName: top };
   return { kind: 'untracked' };
 }
 
@@ -100,7 +165,10 @@ function apply(state: State, event: RawUsageEvent): void {
       state.shutdown = false;
       break;
     case 'screen_non_interactive':
+      // No activity is resumed while the screen is off; clearing also heals a lost pause event.
       state.screenOn = false;
+      state.resumed.clear();
+      state.order = [];
       break;
     case 'keyguard_shown':
       state.locked = true;
@@ -118,6 +186,8 @@ function apply(state: State, event: RawUsageEvent): void {
       state.shutdown = false;
       state.screenOn = null;
       state.locked = false;
+      state.resumed.clear();
+      state.order = [];
       break;
     default:
       break;
@@ -137,10 +207,13 @@ function dedupeAndSort(events: readonly RawUsageEvent[]): RawUsageEvent[] {
 }
 
 export function normalizeUsage(events: readonly RawUsageEvent[], options: NormalizeOptions): NormalizedUsage {
-  const { from, to, tracked } = options;
-  const mergeToleranceMs = options.mergeToleranceMs ?? 10_000;
-  const openingMs = options.openingMs ?? 60_000;
-  const state: State = { screenOn: null, locked: false, shutdown: false, resumed: new Map(), order: [] };
+  const { from, to } = options;
+  const tracked: TrackedSelection =
+    options.tracked instanceof Set || 'has' in options.tracked
+      ? constantSelection(options.tracked as ReadonlySet<string>)
+      : (options.tracked as TrackedSelection);
+  const state = toState(options.initialState ?? EMPTY_STATE);
+  const withInitial = options.initialState !== undefined;
 
   const intervals: ObservationInterval[] = [];
   const push = (start: number, end: number, obs: Observation) => {
@@ -154,49 +227,35 @@ export function normalizeUsage(events: readonly RawUsageEvent[], options: Normal
       intervals.push(obs.packageName ? { start: a, end: b, ...obs } : { start: a, end: b, kind: obs.kind });
     }
   };
+  const changes = tracked.changeTimes(from, to);
+  /** Emits [start, end) in pieces, splitting where the tracked selection changed. */
+  const emit = (start: number, end: number) => {
+    let cursor = start;
+    for (const t of changes) {
+      if (t <= cursor || t >= end) continue;
+      push(cursor, t, observe(state, cursor, tracked));
+      cursor = t;
+    }
+    push(cursor, end, observe(state, cursor, tracked));
+  };
 
-  let cursor = Math.min(from, ...events.map((e) => e.timestamp));
-  for (const event of dedupeAndSort(events)) {
-    if (event.timestamp > to) break;
-    push(cursor, event.timestamp, observe(state, tracked));
+  const sorted = dedupeAndSort(events);
+  let cursor = withInitial ? from : Math.min(from, ...(sorted.length ? [sorted[0].timestamp] : [from]));
+  for (const event of sorted) {
+    if (event.timestamp >= to) break;
+    if (withInitial && event.timestamp < from) continue;
+    emit(cursor, event.timestamp);
     apply(state, event);
     cursor = Math.max(cursor, event.timestamp);
   }
-  push(cursor, to, observe(state, tracked));
+  emit(cursor, to);
 
-  // A visit continues across a short interruption only if no other tracked app was used meanwhile.
-  const visits: Visit[] = [];
-  for (const iv of intervals) {
-    if (iv.kind !== 'use' || !iv.packageName) continue;
-    const last = visits[visits.length - 1];
-    const sameVisit =
-      last !== undefined && last.packageName === iv.packageName && iv.start - last.end <= mergeToleranceMs;
-    if (sameVisit) {
-      last.end = iv.end;
-      last.activeMs += iv.end - iv.start;
-    } else {
-      visits.push({
-        packageName: iv.packageName,
-        start: iv.start,
-        end: iv.end,
-        activeMs: iv.end - iv.start,
-        isOpening: false,
-        truncated: iv.start === from,
-      });
-    }
-  }
-
-  const perApp: Record<string, AppUsage> = {};
-  for (const visit of visits) {
-    visit.isOpening = visit.activeMs >= openingMs;
-    const app = (perApp[visit.packageName] ??= { activeMs: 0, visits: 0, openings: 0 });
-    app.activeMs += visit.activeMs;
-    app.visits += 1;
-    app.openings += visit.isOpening ? 1 : 0;
-  }
-
+  const { visits, perApp } = assignVisits(intervals, {
+    mergeToleranceMs: options.mergeToleranceMs,
+    openingMs: options.openingMs,
+  });
   const totals: Record<ObservationKind, number> = { use: 0, untracked: 0, rest: 0, gap: 0 };
   for (const iv of intervals) totals[iv.kind] += iv.end - iv.start;
 
-  return { intervals, visits, perApp, totals };
+  return { intervals, finalState: fromState(state), visits, perApp, totals };
 }

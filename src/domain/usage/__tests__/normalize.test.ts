@@ -1,4 +1,5 @@
-import { normalizeUsage, type RawUsageEvent } from '../normalize';
+import { EMPTY_STATE, normalizeUsage, selectionFromChanges, type RawUsageEvent } from '../normalize';
+import { assignVisits } from '../visits';
 
 const T0 = Date.UTC(2026, 9, 11, 12, 0, 0);
 const at = (seconds: number) => T0 + seconds * 1000;
@@ -142,7 +143,6 @@ test('time before any evidence is a gap, and events before the window still set 
     tracked,
   });
   expect(lookback.intervals).toEqual([{ start: at(60), end: at(120), kind: 'use', packageName: TIKTOK }]);
-  expect(lookback.visits[0].truncated).toBe(true);
 });
 
 test('duplicate events from overlapping queries are counted once', () => {
@@ -175,4 +175,96 @@ test('intervals are contiguous and cover the whole window', () => {
   expect(intervals[0].start).toBe(at(0));
   expect(intervals[intervals.length - 1].end).toBe(at(100));
   for (let i = 1; i < intervals.length; i++) expect(intervals[i].start).toBe(intervals[i - 1].end);
+});
+
+test('an interval whose pause event was lost is healed when the screen turns off', () => {
+  const events = [
+    ...unlocked,
+    ...open(10, TIKTOK),
+    event(40, 'screen_non_interactive'),
+    event(100, 'screen_interactive'),
+  ];
+  const result = run(events, 0, 200);
+  // After unlock nothing is resumed again until a new resume event, so the app is not still "in front".
+  expect(result.totals.use).toBe(30_000);
+  expect(result.totals.rest).toBe(60_000);
+});
+
+test('a window can start from the saved state of the previous one, and the two halves equal one pass', () => {
+  const events = [
+    ...unlocked,
+    ...open(10, TIKTOK),
+    event(40, 'activity_paused', TIKTOK, 'Main'),
+    event(40, 'activity_resumed', INSTAGRAM, 'Main'),
+    event(95, 'screen_non_interactive'),
+    event(300, 'screen_interactive'),
+    event(300, 'activity_resumed', LAUNCHER, 'Home'),
+    ...open(320, TIKTOK),
+    ...leave(400, TIKTOK),
+  ];
+  const whole = run(events, 0, 500);
+  for (const split of [20, 40, 95, 150, 300, 330]) {
+    const first = normalizeUsage(events, { from: at(0), to: at(split), tracked });
+    const second = normalizeUsage(events, { from: at(split), to: at(500), tracked, initialState: first.finalState });
+    const joined = [...first.intervals];
+    for (const iv of second.intervals) {
+      const last = joined[joined.length - 1];
+      if (last && last.end === iv.start && last.kind === iv.kind && last.packageName === iv.packageName)
+        last.end = iv.end;
+      else joined.push({ ...iv });
+    }
+    expect(joined).toEqual(whole.intervals);
+  }
+});
+
+test('with a saved state, events before the window are ignored and an idle phone stays at rest', () => {
+  const restState = normalizeUsage([...unlocked, event(50, 'screen_non_interactive')], {
+    from: at(0),
+    to: at(60),
+    tracked,
+  }).finalState;
+  expect(restState.screenOn).toBe(false);
+  const idle = normalizeUsage([event(10, 'activity_resumed', TIKTOK, 'Main')], {
+    from: at(60),
+    to: at(8 * 3600),
+    tracked,
+    initialState: restState,
+  });
+  expect(idle.intervals).toEqual([{ start: at(60), end: at(8 * 3600), kind: 'rest' }]);
+  expect(normalizeUsage([], { from: at(0), to: at(100), tracked, initialState: EMPTY_STATE }).totals.gap).toBe(100_000);
+});
+
+test('changing the tracked apps applies from that moment on, not backward', () => {
+  const events = [...unlocked, ...open(10, TIKTOK), ...leave(100, TIKTOK)];
+  const added = selectionFromChanges([{ packageName: TIKTOK, action: 'add', effectiveAt: at(50) }]);
+  const lateAdd = normalizeUsage(events, { from: at(0), to: at(200), tracked: added });
+  expect(lateAdd.totals.use).toBe(50_000); // only the part after the app was added counts
+  const removed = selectionFromChanges([
+    { packageName: TIKTOK, action: 'add', effectiveAt: at(0) },
+    { packageName: TIKTOK, action: 'remove', effectiveAt: at(70) },
+  ]);
+  const lateRemove = normalizeUsage(events, { from: at(0), to: at(200), tracked: removed });
+  expect(lateRemove.totals.use).toBe(60_000);
+  expect(lateRemove.intervals.map((i) => i.kind)).toEqual(['untracked', 'use', 'untracked']);
+});
+
+test('visits are assigned from the whole interval list: short interruptions merge, other cases do not', () => {
+  const iv = (start: number, end: number, kind: 'use' | 'untracked' | 'rest' | 'gap', pkg?: string) => ({
+    start: at(start),
+    end: at(end),
+    kind,
+    packageName: pkg,
+  });
+  const merged = assignVisits([iv(0, 40, 'use', TIKTOK), iv(40, 45, 'untracked'), iv(45, 75, 'use', TIKTOK)]);
+  expect(merged.visits).toHaveLength(1);
+  expect(merged.visits[0]).toMatchObject({ activeMs: 70_000, isOpening: true, id: `${TIKTOK}@${at(0)}` });
+  expect(merged.intervals.filter((i) => i.visit).every((i) => i.visit === merged.visits[0].id)).toBe(true);
+
+  const tooLong = assignVisits([iv(0, 40, 'use', TIKTOK), iv(40, 60, 'untracked'), iv(60, 90, 'use', TIKTOK)]);
+  expect(tooLong.visits).toHaveLength(2);
+  const gapBetween = assignVisits([iv(0, 40, 'use', TIKTOK), iv(40, 44, 'gap'), iv(44, 80, 'use', TIKTOK)]);
+  expect(gapBetween.visits).toHaveLength(2);
+  const otherApp = assignVisits([iv(0, 40, 'use', TIKTOK), iv(40, 44, 'use', INSTAGRAM), iv(44, 80, 'use', TIKTOK)]);
+  expect(otherApp.visits.map((v) => v.packageName)).toEqual([TIKTOK, INSTAGRAM, TIKTOK]);
+  expect(merged.perApp[TIKTOK]).toEqual({ activeMs: 70_000, visits: 1, openings: 1 });
 });
