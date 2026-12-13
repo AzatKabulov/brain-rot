@@ -89,13 +89,19 @@ export default function FocusMonitor() {
   }
 
   const start = () => {
+    const now = Date.now();
     native.startFocusMonitor({
-      sessionId: `spike-${Date.now()}`,
+      sessionId: `spike-${now}`,
       packages: tracked,
-      untilMs: Date.now() + minutes * 60_000,
+      windows: [now, now + minutes * 60_000],
+      untilMs: now + minutes * 60_000,
       cooldownMs: cooldownMinutes * 60_000,
       pollMs,
+      remind: true,
       messages: MESSAGES,
+      blockDoneText: 'Block complete (spike).',
+      breakOverText: "Break's over (spike).",
+      sessionDoneText: 'Session complete (spike).',
     });
     setTimeout(() => refresh(), 800);
   };

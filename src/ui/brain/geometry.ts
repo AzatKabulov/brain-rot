@@ -1,6 +1,7 @@
-/** Small, renderer-agnostic drawing helpers. Coordinates use a 200 × 200 box. */
+/** Small, renderer-agnostic drawing helpers. */
+import type { Point, Shape } from './types';
 
-export type Point = readonly [number, number];
+export type { Point };
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -8,6 +9,19 @@ export const smoothstep = (edge0: number, edge1: number, v: number) => {
   const t = clamp((v - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
 };
+
+/** Linear interpolation through (x, y) knots, clamped at both ends. */
+export function piecewise(x: number, knots: readonly (readonly [number, number])[]): number {
+  if (x <= knots[0][0]) return knots[0][1];
+  for (let i = 1; i < knots.length; i++) {
+    const [x1, y1] = knots[i];
+    if (x <= x1) {
+      const [x0, y0] = knots[i - 1];
+      return lerp(y0, y1, (x - x0) / (x1 - x0));
+    }
+  }
+  return knots[knots.length - 1][1];
+}
 
 const f = (n: number) => (Math.round(n * 100) / 100).toString();
 
@@ -45,17 +59,24 @@ export function smoothOpenPath(points: readonly Point[]): string {
   return d;
 }
 
+/** An ellipse as two SVG arcs (compact, and parsed natively by Skia and browsers). */
 export function ellipsePath(cx: number, cy: number, rx: number, ry: number, rotationDeg = 0): string {
-  const steps = 32;
   const r = (rotationDeg * Math.PI) / 180;
-  const points: Point[] = [];
-  for (let i = 0; i < steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    const x = rx * Math.cos(a);
-    const y = ry * Math.sin(a);
-    points.push([cx + x * Math.cos(r) - y * Math.sin(r), cy + x * Math.sin(r) + y * Math.cos(r)]);
-  }
-  return smoothClosedPath(points);
+  const dx = rx * Math.cos(r);
+  const dy = rx * Math.sin(r);
+  return (
+    `M${f(cx - dx)} ${f(cy - dy)} A${f(rx)} ${f(ry)} ${f(rotationDeg)} 1 1 ${f(cx + dx)} ${f(cy + dy)} ` +
+    `A${f(rx)} ${f(ry)} ${f(rotationDeg)} 1 1 ${f(cx - dx)} ${f(cy - dy)} Z`
+  );
+}
+
+export function roundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const k = Math.min(r, w / 2, h / 2);
+  return (
+    `M${f(x + k)} ${f(y)} H${f(x + w - k)} Q${f(x + w)} ${f(y)} ${f(x + w)} ${f(y + k)} V${f(y + h - k)} ` +
+    `Q${f(x + w)} ${f(y + h)} ${f(x + w - k)} ${f(y + h)} H${f(x + k)} Q${f(x)} ${f(y + h)} ${f(x)} ${f(y + h - k)} ` +
+    `V${f(y + k)} Q${f(x)} ${f(y)} ${f(x + k)} ${f(y)} Z`
+  );
 }
 
 /** Height of the eyelid line for an eye of radius `ry`; `open` 1 = fully open, 0 = a sliver. */
@@ -86,39 +107,20 @@ export function lidLine(cx: number, cy: number, rx: number, ry: number, open: nu
   return `M${f(cx - half)} ${f(lid)} Q${f(cx)} ${f(lid + droop)} ${f(cx + half)} ${f(lid)}`;
 }
 
-/** Pointed leaf from (x, y) along `angle` (radians, 0 = up, clockwise). */
-export function leafPath(x: number, y: number, length: number, width: number, angle: number): string {
-  const along = (d: number, side: number): Point => [
-    x + Math.sin(angle) * d + Math.cos(angle) * side,
-    y - Math.cos(angle) * d + Math.sin(angle) * side,
-  ];
-  const tip = along(length, 0);
-  const c1 = along(length * 0.5, width);
-  const c2 = along(length * 0.5, -width);
-  return `M${f(x)} ${f(y)} Q${f(c1[0])} ${f(c1[1])} ${f(tip[0])} ${f(tip[1])} Q${f(c2[0])} ${f(c2[1])} ${f(x)} ${f(y)} Z`;
-}
-
-/** Archimedean spiral used for dizzy eyes. */
-export function spiralPath(cx: number, cy: number, radius: number, turns: number): string {
-  const points: Point[] = [];
-  const steps = Math.round(turns * 24);
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const a = t * turns * Math.PI * 2;
-    points.push([cx + Math.cos(a) * radius * t, cy + Math.sin(a) * radius * t]);
-  }
-  return smoothOpenPath(points);
+/** A closed, sleeping eye: a gentle ‿ arc. */
+export function sleepArc(cx: number, cy: number, rx: number, depth: number): string {
+  return `M${f(cx - rx)} ${f(cy)} Q${f(cx)} ${f(cy + depth * 2)} ${f(cx + rx)} ${f(cy)}`;
 }
 
 /** Four-point sparkle star. */
 export function sparklePath(cx: number, cy: number, r: number): string {
-  const k = r * 0.28;
+  const k = r * 0.26;
   return `M${f(cx)} ${f(cy - r)} Q${f(cx + k)} ${f(cy - k)} ${f(cx + r)} ${f(cy)} Q${f(cx + k)} ${f(cy + k)} ${f(cx)} ${f(
     cy + r,
   )} Q${f(cx - k)} ${f(cy + k)} ${f(cx - r)} ${f(cy)} Q${f(cx - k)} ${f(cy - k)} ${f(cx)} ${f(cy - r)} Z`;
 }
 
-/** Teardrop pointing up, used for sweat and rain. */
+/** Teardrop pointing up; `cy` is the bottom of the round part. */
 export function dropPath(cx: number, cy: number, size: number): string {
   const r = size * 0.5;
   return `M${f(cx)} ${f(cy - size)} C${f(cx + r * 0.4)} ${f(cy - size * 0.55)} ${f(cx + r)} ${f(cy - r * 0.6)} ${f(
@@ -126,6 +128,20 @@ export function dropPath(cx: number, cy: number, size: number): string {
   )} ${f(cy)} A${f(r)} ${f(r)} 0 0 1 ${f(cx - r)} ${f(cy)} C${f(cx - r)} ${f(cy - r * 0.6)} ${f(cx - r * 0.4)} ${f(
     cy - size * 0.55,
   )} ${f(cx)} ${f(cy - size)} Z`;
+}
+
+/** A "Z" drawn with one stroke, for the sleeping letters. */
+export function zPath(x: number, y: number, s: number): string {
+  return `M${f(x)} ${f(y)} H${f(x + s)} L${f(x)} ${f(y + s)} H${f(x + s)}`;
+}
+
+/** A "?" drawn with strokes plus a separate dot position. */
+export function questionPath(cx: number, cy: number, s: number): string {
+  return `M${f(cx - s * 0.5)} ${f(cy - s * 0.35)} C${f(cx - s * 0.5)} ${f(cy - s * 1.05)} ${f(cx + s * 0.62)} ${f(
+    cy - s * 1.05,
+  )} ${f(cx + s * 0.62)} ${f(cy - s * 0.35)} C${f(cx + s * 0.62)} ${f(cy + s * 0.1)} ${f(cx)} ${f(cy + s * 0.1)} ${f(cx)} ${f(
+    cy + s * 0.55,
+  )}`;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -142,4 +158,51 @@ export function mixColor(a: string, b: string, t: number): string {
       .toString(16)
       .padStart(2, '0');
   return `#${c(r1, r2)}${c(g1, g2)}${c(b1, b2)}`;
+}
+
+/** Hue (0-360), saturation and lightness (0-1) of a #rrggbb color. */
+export function hexToHsl(hex: string): [number, number, number] {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h: number;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+
+export function hslToHex(h: number, s: number, l: number): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  const hex = (v: number) =>
+    Math.round((v + m) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${hex(r)}${hex(g)}${hex(b)}`.toUpperCase();
+}
+
+/** Rotates a color's hue by `degrees` and scales its saturation, keeping its lightness. */
+export function shiftHue(hex: string, degrees: number, saturation = 1): string {
+  const [h, s, l] = hexToHsl(hex);
+  return hslToHex((h + degrees + 360) % 360, clamp(s * saturation), l);
+}
+
+export type ShapeRun = { clip?: string; shapes: Shape[] };
+
+/** Groups consecutive shapes that share a clip, so renderers apply (and parse) each clip once. */
+export function groupByClip(shapes: readonly Shape[]): ShapeRun[] {
+  const runs: ShapeRun[] = [];
+  for (const shape of shapes) {
+    const last = runs[runs.length - 1];
+    if (last && last.clip === shape.clip) last.shapes.push(shape);
+    else runs.push({ clip: shape.clip, shapes: [shape] });
+  }
+  return runs;
 }

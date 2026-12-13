@@ -1,60 +1,45 @@
 /**
- * The brain, drawn in code as a list of paths in a 200 × 200 box. Renderer-agnostic: Skia draws it
- * in the app (BrainCanvas) and tools/brain-preview.ts draws it as SVG for design review.
+ * The brain companion, drawn in code as layered paths in a 240 × 240 box. Renderer-agnostic: Skia
+ * draws it in the app (Brain.tsx) and tools/brain-preview.ts writes it as SVG for design review.
  *
- * Two channels (docs/CONDITION_MODEL.md §7): `face` follows fog and reacts within minutes;
- * `body` follows build-up and changes over days.
+ * Two channels (docs/CONDITION_MODEL.md §7): `face` follows fog and reacts within minutes; `body`
+ * follows build-up and changes over days. Edit the look in palette.ts, expression.ts, and posture.ts.
  */
 import { conditionFromLoad, HALVING_LOAD, stateFor, type BrainState } from '../../domain/condition/curve';
+import { hatLayers, roomLayers, tintPalette } from './cosmetics';
+import { expressionFor, type Expression } from './expression';
 import {
   clamp,
   dropPath,
   ellipsePath,
   eyeShape,
-  leafPath,
   lerp,
   lidLine,
-  lidY,
   mixColor,
+  questionPath,
+  roundedRectPath,
+  sleepArc,
   smoothClosedPath,
   smoothOpenPath,
-  smoothstep,
   sparklePath,
-  spiralPath,
-  type Point,
+  zPath,
 } from './geometry';
+import { INK, LAVENDER, MINT, paletteFor, SKY, SKY_EDGE, SUN, type Palette } from './palette';
+import { postureFor, type Posture } from './posture';
+import {
+  BOX,
+  type BrainLook,
+  type BrainMode,
+  type BrainScene,
+  type Cosmetics,
+  type Layer,
+  type LayerRole,
+  type Point,
+  type Shape,
+} from './types';
 
-export type LinearPaint = {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  stops: readonly (readonly [number, string])[];
-};
-export type Paint = string | LinearPaint;
-
-export type Shape = {
-  d: string;
-  fill?: Paint;
-  stroke?: string;
-  strokeWidth?: number;
-  opacity?: number;
-  /** Draw only inside this path. */
-  clip?: string;
-};
-
-export type BrainScene = { background: string; shapes: Shape[] };
-
-/** 0 = fresh, 1 = as rough as it gets. */
-export type BrainLook = { face: number; body: number };
-
-export type BrainDirection = 'gummy' | 'cloud' | 'sticker';
-
-export const BRAIN_DIRECTIONS: readonly { id: BrainDirection; name: string; note: string }[] = [
-  { id: 'gummy', name: 'Gummy', note: 'Soft jelly brain with a sprout that wilts' },
-  { id: 'cloud', name: 'Cloud', note: 'Puffy brain that grows its own little fog cloud' },
-  { id: 'sticker', name: 'Sticker', note: 'Bold outline, flat colors, tiny feet' },
-];
+export { BOX };
+export type { BrainLook, BrainMode, BrainScene, Cosmetics, Layer, Shape };
 
 // Visual scales: fog reaches full expression around the exhausted band, build-up a little sooner.
 const FACE_SCALE = 0.6;
@@ -71,11 +56,11 @@ export function lookFromLoads(fog: number, buildup: number, halvingLoad = HALVIN
 }
 
 const BACKGROUND_STOPS: readonly (readonly [number, string])[] = [
-  [0, '#E3E5EE'],
-  [25, '#FFE7DC'],
-  [50, '#EFE6FB'],
-  [70, '#E3EFFF'],
-  [100, '#DDF6EA'],
+  [0, '#E4E6EF'],
+  [25, '#FFE8DE'],
+  [50, '#F1E8FB'],
+  [70, '#E4F0FF'],
+  [100, '#DDF7EB'],
 ];
 
 /** Soft backdrop that drifts from mint (thriving) to slate (exhausted). */
@@ -89,450 +74,543 @@ export function backgroundFor(condition: number): string {
   return BACKGROUND_STOPS[BACKGROUND_STOPS.length - 1][1];
 }
 
-const CX = 100;
-const CY = 110;
-const RX = 75;
-const RY = 59;
-const TOP = CY - RY;
-const BOTTOM = CY + RY * 0.82;
+const CX = 120;
+const CY = 118;
+const RX = 76;
+const RY = 64;
+const BOTTOM = CY + RY * 0.86;
+const FLOOR = 198;
+const FOOT_Y = FLOOR - 9;
 
-const INK = '#3B2340';
+type Place = (p: Point) => Point;
 
-/** Build-up makes the brain sink and spread at the bottom. */
-function makeSag(body: number) {
-  return ([x, y]: Point): Point => {
-    const t = clamp((y - TOP) / (BOTTOM - TOP));
-    return [CX + (x - CX) * (1 + 0.07 * body * t), BOTTOM - (BOTTOM - y) * (1 - 0.1 * body)];
+/** Maps design coordinates to the posed body: squash and spread about the feet, sink, and lean. */
+function makePlace(post: Posture): Place {
+  const top = CY - RY;
+  const bottom = BOTTOM + post.sink;
+  const cos = Math.cos(post.tilt);
+  const sin = Math.sin(post.tilt);
+  return ([x, y]) => {
+    const t = clamp((y - top) / (BOTTOM - top));
+    const px = CX + (x - CX) * (1 + (post.spread - 1) * (0.4 + 0.6 * t));
+    const py = bottom - (BOTTOM - y) * post.squash;
+    const dx = px - CX;
+    const dy = py - bottom;
+    return [CX + dx * cos - dy * sin, bottom + dx * sin + dy * cos];
   };
 }
 
-function brainOutline(sag: (p: Point) => Point, lobes: number, depth: number): string {
-  const points: Point[] = [];
-  const steps = 132;
-  for (let i = 0; i < steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    const topness = clamp(-Math.sin(a));
-    let k = 1 + depth * (0.5 + 0.5 * Math.cos(lobes * a)) * (0.35 + 0.65 * topness);
-    const fromTop = a - 1.5 * Math.PI;
-    k -= 0.075 * Math.exp(-(fromTop * fromTop) / 0.006); // the cleft between hemispheres
-    const x = CX + RX * Math.cos(a) * k;
-    let y = CY + RY * Math.sin(a) * k;
-    if (y > CY) y = CY + (y - CY) * 0.82; // flatter bottom so it sits
-    points.push(sag([x, y]));
+const LOBES = 13;
+const LOBE_PHASE = 0.4;
+
+/** A point on the lobed brain outline in design coordinates; `inset` pulls it toward the center. */
+function outlineAt(a: number, depth: number, inset = 0): Point {
+  const n = 2.35; // slightly squarer than an ellipse, like a brain seen from the front
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  const ex = Math.sign(ca) * Math.abs(ca) ** (2 / n);
+  const ey = Math.sign(sa) * Math.abs(sa) ** (2 / n);
+  const topness = clamp(-sa * 1.15);
+  const bump = 0.5 + 0.5 * Math.cos(LOBES * a + LOBE_PHASE);
+  let k = 1 + depth * bump * (0.25 + 0.75 * topness) + 0.01 * Math.sin(5 * a + 1);
+  const fromTop = a - 1.5 * Math.PI;
+  k -= 0.085 * Math.exp(-(fromTop * fromTop) / 0.0035); // the cleft between the hemispheres
+  let x = RX * ex * k;
+  let y = RY * ey * k;
+  if (y > 0) {
+    y *= 0.86;
+    x *= 1 - 0.1 * sa ** 1.2; // narrower toward the bottom, like a mushroom cap
   }
+  const keep = 1 - inset;
+  return [CX + x * keep, CY + y * keep];
+}
+
+function bodyOutline(place: Place, depth: number): string {
+  const steps = 132;
+  const points: Point[] = [];
+  for (let i = 0; i < steps; i++) points.push(place(outlineAt((i / steps) * Math.PI * 2, depth)));
   return smoothClosedPath(points);
 }
 
-const FOLDS_LEFT: readonly (readonly Point[])[] = [
+// Gyri for the left hemisphere, relative to the body center: a few smooth S-curves, each one cubic
+// Bézier (start, two controls, end). The right side mirrors them with a little variation.
+const FOLDS: readonly (readonly [Point, Point, Point, Point])[] = [
   [
-    [-58, -12],
-    [-49, -23],
-    [-39, -17],
-    [-30, -28],
+    [-14, -61],
+    [-32, -53],
+    [-8, -42],
+    [-25, -30],
   ],
   [
-    [-44, -40],
-    [-34, -46],
-    [-22, -40],
-    [-12, -46],
+    [-43, -58],
+    [-64, -48],
+    [-35, -36],
+    [-56, -22],
   ],
   [
-    [-63, 9],
-    [-56, 2],
-    [-49, 10],
+    [-58, 10],
+    [-70, 17],
+    [-53, 25],
+    [-63, 33],
   ],
 ];
-const MIDLINE: readonly Point[] = [
-  [0, -50],
-  [-2, -42],
-  [1, -33],
-  [-1, -25],
+const CLEFT: readonly Point[] = [
+  [0, -67],
+  [-2, -59],
+  [1.5, -51],
+  [-1.5, -43],
+  [0, -35],
 ];
 
-function folds(sag: (p: Point) => Point, body: number): string[] {
-  const shift = (pts: readonly Point[], mirror: boolean, dy: number) =>
-    pts.map(([x, y]) => sag([CX + (mirror ? -x : x), CY + y + dy + body * 2.5]));
-  const paths = FOLDS_LEFT.flatMap((pts, i) => [
-    smoothOpenPath(shift(pts, false, 0)),
-    smoothOpenPath(shift(pts, true, i === 1 ? 2 : -2)),
-  ]);
-  paths.push(smoothOpenPath(MIDLINE.map(([x, y]) => sag([CX + x, CY + y]))));
-  return paths;
-}
-
-type FaceStyle = {
-  eyeRx: number;
-  eyeRy: number;
-  eyeFill: string;
-  eyeOutline?: string;
-  eyeOutlineWidth?: number;
-  pupil: string;
-  dotEyes?: boolean;
-  lid: string;
-  bags: string;
-  mouthWidth: number;
-};
-
-function face(look: BrainLook, sag: (p: Point) => Point, style: FaceStyle): Shape[] {
-  const shapes: Shape[] = [];
-  // Sleepy lids through tired and frazzled, then wide dizzy "@_@" eyes when exhausted.
-  const dizzy = smoothstep(0.74, 0.88, look.face);
-  const open = lerp(lerp(1, 0.22, smoothstep(0.12, 0.8, look.face)), 0.9, dizzy);
-
-  for (const side of [-1, 1]) {
-    const [ex, ey] = sag([CX + side * 25, CY + 14]);
-    const { eyeRx: rx, eyeRy: ry } = style;
-    const eye = eyeShape(ex, ey, rx, ry, open);
-    shapes.push({
-      d: eye,
-      fill: style.eyeFill,
-      stroke: style.eyeOutline,
-      strokeWidth: style.eyeOutlineWidth,
-      opacity: style.dotEyes ? 1 - dizzy : 1,
-    });
-    if (style.dotEyes && dizzy > 0) {
-      shapes.push({ d: spiralPath(ex, ey, rx * 1.15, 2.2), stroke: style.pupil, strokeWidth: 2.4, opacity: dizzy });
-    }
-    if (!style.dotEyes) {
-      const pr = rx * 0.62 * lerp(1, 0.86, look.face);
-      const pupilY = Math.max(ey + 1.5, lidY(ey, ry, open) + pr * 0.55);
-      const gaze = side * 0.8;
-      if (dizzy < 1) {
-        shapes.push({
-          d: ellipsePath(ex + gaze, pupilY, pr, pr * 1.05),
-          fill: style.pupil,
-          clip: eye,
-          opacity: 1 - dizzy,
-        });
-        shapes.push({
-          d: ellipsePath(ex + gaze + pr * 0.36, pupilY - pr * 0.4, pr * 0.34, pr * 0.34),
-          fill: '#FFFFFF',
-          clip: eye,
-          opacity: (1 - dizzy) * lerp(1, 0.55, look.face),
-        });
-        shapes.push({
-          d: ellipsePath(ex + gaze - pr * 0.32, pupilY + pr * 0.36, pr * 0.15, pr * 0.15),
-          fill: '#FFFFFF',
-          clip: eye,
-          opacity: (1 - dizzy) * lerp(0.9, 0.3, look.face),
-        });
-      }
-      if (dizzy > 0) {
-        shapes.push({
-          d: spiralPath(ex, ey + 2, rx * 0.85, 2.2),
-          stroke: style.pupil,
-          strokeWidth: 2.6,
-          opacity: dizzy,
-          clip: eye,
-        });
-      }
-    } else {
-      shapes.push({
-        d: ellipsePath(ex + rx * 0.3, ey - ry * 0.25, rx * 0.28, rx * 0.28),
-        fill: '#FFFFFF',
-        clip: eye,
-        opacity: lerp(0.95, 0.2, look.face) * (1 - dizzy),
-      });
-    }
-    if (open < 0.98) {
-      shapes.push({
-        d: lidLine(ex, ey, rx, ry, open),
-        stroke: style.eyeOutline ?? style.lid,
-        strokeWidth: style.eyeOutlineWidth ?? 2.2,
-        opacity: (style.eyeOutline ? 1 : smoothstep(0.98, 0.75, open)) * (style.dotEyes ? 1 - dizzy : 1),
-      });
-    }
-    const bags = smoothstep(0.42, 0.78, look.face);
-    if (bags > 0) {
-      shapes.push({
-        d: smoothOpenPath([
-          [ex - rx * 0.75, ey + ry + 2],
-          [ex, ey + ry + 5.5],
-          [ex + rx * 0.75, ey + ry + 2],
-        ]),
-        stroke: style.bags,
-        strokeWidth: 2,
-        opacity: bags * 0.6,
-      });
-    }
-  }
-
-  // Blush fades as the brain gets tired and pale.
-  for (const side of [-1, 1]) {
-    const [bx, by] = sag([CX + side * 43, CY + 29]);
-    shapes.push({
-      d: ellipsePath(bx, by, 7.5, 4.2),
-      fill: '#FF7FA8',
-      opacity: lerp(0.55, 0.1, look.face) * lerp(1, 0.6, look.body),
-    });
-  }
-
-  // Mouth: open smile when fresh, flat, then a wobbly frown.
-  const [mx, my] = sag([CX, CY + 34]);
-  const w = style.mouthWidth;
-  const openSmile = 1 - smoothstep(0.02, 0.16, look.face);
-  if (openSmile > 0) {
-    const mouth = `M${mx - w} ${my - 1} Q${mx} ${my - 2} ${mx + w} ${my - 1} Q${mx + w * 0.6} ${my + 10} ${mx} ${my + 10} Q${
-      mx - w * 0.6
-    } ${my + 10} ${mx - w} ${my - 1} Z`;
-    shapes.push({ d: mouth, fill: INK, opacity: openSmile });
-    shapes.push({ d: ellipsePath(mx, my + 8, w * 0.5, 3.6), fill: '#FF7A9C', clip: mouth, opacity: openSmile });
-  }
-  const smile = lerp(6.5, 0, smoothstep(0.05, 0.5, look.face));
-  const frown = smoothstep(0.55, 1, look.face) * 3.4;
-  const wobble = smoothstep(0.5, 0.9, look.face) * 1.5;
-  const points: Point[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    points.push([
-      mx - w + 2 * w * t,
-      my + Math.sin(Math.PI * t) * (smile - frown) + Math.sin(t * Math.PI * 4) * wobble,
-    ]);
-  }
-  shapes.push({ d: smoothOpenPath(points), stroke: INK, strokeWidth: 2.8, opacity: 1 - openSmile });
-
-  // Sweat, then dizzy sparkles.
-  const sweat1 = smoothstep(0.36, 0.6, look.face);
-  const sweat2 = smoothstep(0.6, 0.8, look.face);
-  for (const [s, px, py, size] of [
-    [sweat1, CX + 58, CY - 4, 10],
-    [sweat2, CX - 61, CY + 8, 8],
-  ] as const) {
-    if (s <= 0) continue;
-    const [x, y] = sag([px, py]);
-    shapes.push({ d: dropPath(x, y, size * s), fill: '#9ADAFF', stroke: '#5FB6E8', strokeWidth: 1.2, opacity: s });
-    shapes.push({
-      d: ellipsePath(x - size * 0.12 * s, y - size * 0.05 * s, size * 0.1 * s, size * 0.16 * s),
-      fill: '#FFFFFF',
-      opacity: s * 0.9,
-    });
-  }
-  const stars = smoothstep(0.78, 0.92, look.face);
-  if (stars > 0) {
-    for (const [px, py, r] of [
-      [CX - 30, TOP - 14, 5.5],
-      [CX + 2, TOP - 24, 4.5],
-      [CX + 32, TOP - 13, 5],
-    ] as const) {
-      shapes.push({ d: sparklePath(px, py, r), fill: '#FFD45C', stroke: '#F0A93B', strokeWidth: 1, opacity: stars });
-    }
-  }
-  return shapes;
-}
-
-/** A sprout on top that stands up when build-up is low and wilts over a rough week. */
-function sprout(body: number, sag: (p: Point) => Point, outline?: string): Shape[] {
-  const [bx, by] = sag([CX + 5, TOP + 3]);
-  const bend = lerp(-0.18, 1.35, smoothstep(0.08, 0.95, body));
-  const len = 24;
-  const tip: Point = [bx + Math.sin(bend) * len, by - Math.cos(bend) * len];
-  const mid: Point = [bx + Math.sin(bend * 0.45) * len * 0.55, by - Math.cos(bend * 0.45) * len * 0.55];
-  const stem = smoothOpenPath([[bx, by], mid, tip]);
-  const leafColor = mixColor('#5CCB80', '#BDB27A', body);
-  const shapes: Shape[] = [];
-  if (outline) shapes.push({ d: stem, stroke: outline, strokeWidth: 6.5 });
-  shapes.push({ d: stem, stroke: mixColor('#3FA866', '#9D9562', body), strokeWidth: 3.2 });
-  shapes.push({
-    d: leafPath(tip[0], tip[1], 17, 7.5, bend + 0.75),
-    fill: leafColor,
-    stroke: outline,
-    strokeWidth: outline ? 2.6 : undefined,
-  });
-  shapes.push({
-    d: leafPath(mid[0], mid[1], 11.5, 5, bend - 0.95),
-    fill: mixColor('#7AD898', '#C9C08A', body),
-    stroke: outline,
-    strokeWidth: outline ? 2.2 : undefined,
-  });
-  return shapes;
-}
-
-function shadow(body: number, sag: (p: Point) => Point): Shape {
-  const [, bottom] = sag([CX, BOTTOM]);
-  return { d: ellipsePath(CX, bottom + 9, 52 * (1 + 0.07 * body), 6.5), fill: INK, opacity: 0.09 };
-}
-
-function gummy(look: BrainLook): Shape[] {
-  const sag = makeSag(look.body);
-  const outline = brainOutline(sag, 11, 0.045);
-  const fill: LinearPaint = {
-    x1: CX,
-    y1: TOP,
-    x2: CX,
-    y2: BOTTOM,
-    stops: [
-      [0, mixColor('#FFC6D8', '#DDD2DA', look.body)],
-      [1, mixColor('#FF8DB3', '#B9A7B8', look.body)],
-    ],
+function foldPaths(place: Place): string[] {
+  const cubic = (pts: readonly Point[], side: -1 | 1, i: number) => {
+    const [a, b, c, d] = pts.map(([x, y]) => place([CX - side * x, CY + y + (side === 1 && i % 2 === 0 ? 2 : 0)]));
+    return `M${a[0]} ${a[1]} C${b[0]} ${b[1]} ${c[0]} ${c[1]} ${d[0]} ${d[1]}`;
   };
-  const foldColor = mixColor('#E2668F', '#8F7D8F', look.body);
-  const [gx, gy] = sag([CX - 32, CY - 30]);
-  return [
-    shadow(look.body, sag),
-    ...sprout(look.body, sag),
-    { d: outline, fill, stroke: mixColor('#EC6F9A', '#9C8A9B', look.body), strokeWidth: 2 },
-    ...folds(sag, look.body).map((d) => ({
-      d,
-      stroke: foldColor,
-      strokeWidth: 2.6,
-      opacity: lerp(0.7, 0.45, look.body),
-    })),
-    { d: ellipsePath(gx, gy, 15, 7, -28), fill: '#FFFFFF', opacity: lerp(0.5, 0.12, look.body) },
-    ...face(look, sag, {
-      eyeRx: 11,
-      eyeRy: 13,
-      eyeFill: '#FFFFFF',
-      pupil: '#3A2140',
-      lid: '#C24C77',
-      bags: mixColor('#C76A93', '#8A7488', look.body),
-      mouthWidth: 9,
-    }),
+  const out = FOLDS.flatMap((pts, i) => [cubic(pts, 1, i), cubic(pts, -1, i)]);
+  out.push(smoothOpenPath(CLEFT.map(([x, y]) => place([CX + x, CY + y]))));
+  return out;
+}
+
+/** Offsets every "x y" pair in an M/C path (the only commands the fold and limb paths use). */
+const shift = (d: string, dx: number, dy: number) =>
+  d.replace(
+    /(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g,
+    (_, x: string, y: string) => `${Math.round((+x + dx) * 100) / 100} ${Math.round((+y + dy) * 100) / 100}`,
+  );
+
+const layer = (id: string, role: LayerRole, pivot: Point, shapes: Shape[], phase = 0): Layer => ({
+  id,
+  role,
+  pivot,
+  phase,
+  shapes,
+});
+
+function bodyLayer(pal: Palette, post: Posture, place: Place): Layer {
+  const outline = bodyOutline(place, post.lobeDepth);
+  const [hx, hy] = place([CX - 24, CY - 36]);
+  const [bx, by] = place([CX, BOTTOM - 2]);
+  const [fx, fy] = place([CX, CY + 14]);
+  const [tx, ty] = place([CX - 32, CY - 45]);
+  const [sx, sy] = place([CX - 46, CY - 33]);
+  const shapes: Shape[] = [
+    {
+      d: outline,
+      fill: {
+        type: 'radial',
+        cx: hx,
+        cy: hy,
+        r: 128,
+        stops: [
+          [0, pal.bodyHi],
+          [0.5, pal.bodyMid],
+          [1, pal.bodyLo],
+        ],
+      },
+    },
+    { d: ellipsePath(bx, by, RX * 0.95, 24), fill: pal.groove, opacity: 0.3, blur: 9, clip: outline },
+    { d: ellipsePath(fx, fy, 54, 40), fill: pal.bodyHi, opacity: 0.5, blur: 12, clip: outline },
+    // Carved-in folds: a soft shadow on the upper-left wall, the dark groove, a highlight on the lower-right wall.
+    ...foldPaths(place).flatMap((d): Shape[] => [
+      { d: shift(d, -1.4, -1.6), stroke: pal.groove, strokeWidth: 8, opacity: 0.16, blur: 2.2, clip: outline },
+      { d, stroke: pal.groove, strokeWidth: 4.4, opacity: 0.7, blur: 0.35, clip: outline },
+      { d: shift(d, 2.4, 2.6), stroke: '#FFFFFF', strokeWidth: 3, opacity: 0.5, blur: 0.8, clip: outline },
+    ]),
+    { d: ellipsePath(tx, ty, 34, 15, -24), fill: '#FFFFFF', opacity: 0.5, blur: 7, clip: outline },
+    { d: ellipsePath(sx, sy, 8, 4, -30), fill: '#FFFFFF', opacity: 0.75, blur: 1.2, clip: outline },
+    { d: outline, stroke: pal.edge, strokeWidth: 1.5, opacity: 0.5 },
   ];
+  return layer('body', 'static', [CX, FLOOR], shapes);
 }
 
-function cloud(look: BrainLook): Shape[] {
-  const sag = makeSag(look.body);
-  const deflate = 1 - 0.12 * look.body;
-  const fill: LinearPaint = {
-    x1: CX,
-    y1: TOP - 10,
-    x2: CX,
-    y2: BOTTOM,
-    stops: [
-      [0, mixColor('#FBD3EE', '#DCD6E0', look.body)],
-      [1, mixColor('#E9A0D6', '#B8AFC2', look.body)],
-    ],
-  };
-  const puffs: Shape[] = [];
-  const ring = [-170, -140, -112, -90, -68, -40, -10, 18, 162];
-  for (const deg of ring) {
-    const a = (deg * Math.PI) / 180;
-    const [x, y] = sag([CX + Math.cos(a) * RX * 0.78, CY + Math.sin(a) * RY * 0.7]);
-    const r = (deg === -90 ? 25 : 22) * deflate;
-    puffs.push({ d: ellipsePath(x, y, r, r), fill });
+function faceLayers(pal: Palette, ex: Expression, place: Place): Layer[] {
+  const layers: Layer[] = [];
+  const [mx, my] = place([CX, CY + 37]);
+  const faceShapes: Shape[] = [];
+
+  for (const side of [-1, 1]) {
+    const [bx, by] = place([CX + side * 47, CY + 29]);
+    faceShapes.push({ d: ellipsePath(bx, by, 11, 7), fill: pal.blush, opacity: ex.blush, blur: 2.6 });
   }
-  const [bx, by] = sag([CX, CY + 6]);
-  puffs.push({ d: ellipsePath(bx, by, RX * 0.86, RY * 0.76 * deflate), fill });
-
-  // Soft curls so the cloud still reads as a brain.
-  const curls: Shape[] = (
-    [
-      [-34, -30, 1],
-      [30, -32, -1],
-      [-52, -2, 1],
-      [50, -6, -1],
-      [-4, -44, 1],
-    ] as const
-  ).map(([dx, dy, dir]) => {
-    const pts: Point[] = [];
-    for (let i = 0; i <= 10; i++) {
-      const t = i / 10;
-      pts.push(sag([CX + dx + dir * (t * 16 - 8), CY + dy + Math.sin(t * Math.PI * 2) * 3.2]));
-    }
-    return {
-      d: smoothOpenPath(pts),
-      stroke: mixColor('#D982C2', '#9D93A6', look.body),
-      strokeWidth: 2.4,
-      opacity: lerp(0.55, 0.35, look.body),
-    };
-  });
-
-  const highlights: Shape[] = [-140, -90, -40].map((deg) => {
-    const a = (deg * Math.PI) / 180;
-    const [x, y] = sag([CX + Math.cos(a) * RX * 0.78, CY + Math.sin(a) * RY * 0.7]);
-    return {
+  for (const side of [-1, 1]) {
+    if (ex.bags < 0.02) break;
+    const [bx, by] = place([CX + side * 25, CY + 8]);
+    faceShapes.push({
       d: smoothOpenPath([
-        [x - 9, y - 6],
-        [x - 3, y - 11],
-        [x + 5, y - 11],
+        [bx - 10, by + 16],
+        [bx, by + 19.5],
+        [bx + 10, by + 16],
       ]),
-      stroke: '#FFFFFF',
-      strokeWidth: 3,
-      opacity: lerp(0.6, 0.2, look.body),
-    };
-  });
-
-  // The signature: a little fog cloud of its own when fog builds up.
-  const fogCloud = smoothstep(0.32, 0.68, look.face);
-  const rain = smoothstep(0.66, 0.86, look.face);
-  const fogShapes: Shape[] = [];
-  if (fogCloud > 0) {
-    const s = lerp(0.6, 1, fogCloud);
-    const fx = CX + 30;
-    const fy = TOP - 18;
-    const grey = mixColor('#C9CDDB', '#8E95AB', look.face);
-    for (const [dx, dy, r] of [
-      [-11, 2, 9],
-      [0, -4, 11],
-      [12, 2, 8.5],
-      [0, 5, 9],
-    ] as const) {
-      fogShapes.push({ d: ellipsePath(fx + dx * s, fy + dy * s, r * s, r * s), fill: grey, opacity: fogCloud });
-    }
-    for (const dx of [-8, 3, 13]) {
-      if (rain > 0)
-        fogShapes.push({
-          d: dropPath(fx + dx * s - 2, fy + 18 * s + (dx === 3 ? 5 : 0), 6),
-          fill: '#8FC9F2',
-          opacity: rain,
-        });
-    }
+      stroke: pal.groove,
+      strokeWidth: 2,
+      opacity: ex.bags * (1 - 0.85 * ex.slit),
+      blur: 0.4,
+    });
+  }
+  for (const side of [-1, 1]) {
+    const [bx, by] = place([CX + side * 25 + ex.gaze[0] * 0.5, CY + 8 + ex.gaze[1] * 0.5]);
+    const lift = side === 1 ? ex.browAsym : 0;
+    const y = by - 13.5 - 5 + ex.browY - lift;
+    const outer: Point = [bx + side * 10.5, y + 1.5];
+    const inner: Point = [bx - side * 8.5, y - ex.browTilt];
+    const ctrl: Point = [bx + side * 1, (outer[1] + inner[1]) / 2 - ex.browArch];
+    faceShapes.push({
+      d: `M${outer[0]} ${outer[1]} Q${ctrl[0]} ${ctrl[1]} ${inner[0]} ${inner[1]}`,
+      stroke: INK,
+      strokeWidth: 2.8,
+      opacity: 0.88,
+    });
   }
 
+  const w = ex.mouthWidth * 1.08;
+  if (ex.mouthOpen > 0.01) {
+    const h = 11;
+    const mouth = `M${mx - w - 1.5} ${my} Q${mx} ${my + 3} ${mx + w + 1.5} ${my} Q${mx + (w + 1.5) * 0.75} ${my + h} ${mx} ${my + h} Q${
+      mx - (w + 1.5) * 0.75
+    } ${my + h} ${mx - w - 1.5} ${my} Z`;
+    faceShapes.push({ d: mouth, fill: pal.mouthIn, opacity: ex.mouthOpen });
+    faceShapes.push({
+      d: ellipsePath(mx, my + h - 3, w * 0.6, 3.8),
+      fill: pal.tongue,
+      opacity: ex.mouthOpen,
+      clip: mouth,
+    });
+  }
+  const lineOpacity = (1 - ex.mouthOpen) * (1 - ex.mouthO);
+  if (lineOpacity > 0.01) {
+    // Positive curvature smiles: the middle sags below the corners. Negative curvature frowns.
+    const pts: Point[] = [];
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12;
+      pts.push([
+        mx - w + 2 * w * t,
+        my - 1 + 0.6 * ex.mouthCurve * Math.sin(Math.PI * t) + ex.mouthWobble * Math.sin(4 * Math.PI * t),
+      ]);
+    }
+    faceShapes.push({ d: smoothOpenPath(pts), stroke: INK, strokeWidth: 2.8, opacity: lineOpacity });
+  }
+  if (ex.mouthO > 0.01) {
+    const rx = Math.max(ex.mouthWidth * 0.5, 3.2);
+    const o = ellipsePath(mx, my + 3, rx, rx * 1.15);
+    faceShapes.push({ d: o, fill: pal.mouthIn, opacity: ex.mouthO });
+    faceShapes.push({
+      d: ellipsePath(mx, my + 3 + rx * 0.85, rx * 0.6, rx * 0.35),
+      fill: pal.tongue,
+      opacity: 0.8 * ex.mouthO,
+      clip: o,
+    });
+  }
+  layers.push(layer('face', 'static', [mx, my], faceShapes));
+
+  for (const side of [-1, 1]) {
+    const [bx, by] = place([CX + side * 25, CY + 8]);
+    const cx = bx + ex.gaze[0];
+    const cy = by + ex.gaze[1];
+    const rx = 10.5;
+    const ry = 13.5;
+    const shape = eyeShape(cx, cy, rx, ry, ex.eyeOpen);
+    const eyeOpacity = 1 - ex.slit;
+    const shapes: Shape[] = [
+      {
+        d: shape,
+        fill: {
+          type: 'radial',
+          cx: cx - 2,
+          cy: cy - 4,
+          r: rx * 1.8,
+          stops: [
+            [0, '#744A3F'],
+            [0.55, INK],
+            [1, '#2E1A19'],
+          ],
+        },
+        opacity: eyeOpacity,
+      },
+      {
+        d: ellipsePath(cx + 3.3, cy - 5.2, 3.9, 3.9),
+        fill: '#FFFFFF',
+        opacity: ex.catchlight * eyeOpacity,
+        clip: shape,
+      },
+      {
+        d: ellipsePath(cx - 3.6, cy + 5.2, 2, 2),
+        fill: '#FFFFFF',
+        opacity: 0.85 * ex.catchlight * eyeOpacity,
+        clip: shape,
+      },
+    ];
+    if (ex.eyeOpen < 0.97) {
+      shapes.push({
+        d: lidLine(cx, cy, rx, ry, ex.eyeOpen),
+        stroke: INK,
+        strokeWidth: 2.2,
+        opacity: 0.85 * eyeOpacity,
+      });
+    }
+    if (ex.slit > 0.01) {
+      shapes.push({ d: sleepArc(cx, cy + 1, rx * 0.95, 2.8), stroke: INK, strokeWidth: 3.2, opacity: ex.slit });
+    }
+    layers.push(layer(`eye${side}`, 'eye', [cx, cy], shapes));
+  }
+  return layers;
+}
+
+function limbGradient(pal: Palette, cx: number, cy: number, r: number): Shape['fill'] {
+  return {
+    type: 'radial',
+    cx: cx - r * 0.35,
+    cy: cy - r * 0.4,
+    r: r * 1.6,
+    stops: [
+      [0, pal.limbHi],
+      [0.5, pal.limb],
+      [1, pal.limbLo],
+    ],
+  };
+}
+
+/** A soft tube along `points`: dark underlay, body color, and a thin highlight. */
+function tube(points: readonly Point[], width: number, pal: Palette): Shape[] {
+  const d = smoothOpenPath(points);
   return [
-    shadow(look.body, sag),
-    ...puffs,
-    ...curls,
-    ...highlights,
-    ...fogShapes,
-    ...face(look, sag, {
-      eyeRx: 7,
-      eyeRy: 8.5,
-      eyeFill: INK,
-      dotEyes: true,
-      pupil: INK,
-      lid: INK,
-      bags: mixColor('#B77BAE', '#8A7488', look.body),
-      mouthWidth: 7,
-    }),
+    { d, stroke: pal.limbLo, strokeWidth: width + 2 },
+    { d, stroke: pal.limb, strokeWidth: width },
+    { d: shift(d, -1.3, -1.6), stroke: pal.limbHi, strokeWidth: width * 0.28, opacity: 0.75, blur: 0.6 },
   ];
 }
 
-function sticker(look: BrainLook): Shape[] {
-  const sag = makeSag(look.body);
-  const outline = brainOutline(sag, 9, 0.06);
-  const fill = mixColor('#FF9EBF', '#C7B6C5', look.body);
-  const feet: Shape[] = [-1, 1].map((side) => {
-    const [fx, fy] = sag([CX + side * 24, BOTTOM + 3]);
-    return {
-      d: ellipsePath(fx, fy, 12, 7, side * 8 * look.body),
-      fill: mixColor('#F37FA8', '#B3A1B1', look.body),
-      stroke: INK,
-      strokeWidth: 4,
-    };
+function armLayer(side: -1 | 1, post: Posture, pal: Palette, place: Place): Layer {
+  const shoulder = place([CX + side * RX * 0.86, CY + 10]);
+  const dir = (deg: number): Point => [Math.sin((deg * Math.PI) / 180) * side, Math.cos((deg * Math.PI) / 180)];
+  const [u, f] = [dir(post.upperArm), dir(post.foreArm)];
+  const elbow: Point = [shoulder[0] + u[0] * 23, shoulder[1] + u[1] * 23];
+  const hand: Point = [elbow[0] + f[0] * 20, elbow[1] + f[1] * 20];
+  const shapes: Shape[] = [
+    ...tube([shoulder, elbow, hand], 12, pal),
+    { d: ellipsePath(hand[0], hand[1], 9.6, 9.2), fill: limbGradient(pal, hand[0], hand[1], 9.6) },
+    { d: ellipsePath(hand[0] - 2.8, hand[1] - 3.2, 3, 1.9, -30), fill: '#FFFFFF', opacity: 0.5, blur: 0.8 },
+  ];
+  return layer(side === -1 ? 'armL' : 'armR', side === -1 ? 'armL' : 'armR', shoulder, shapes);
+}
+
+function feetLayer(post: Posture, pal: Palette, place: Place): Layer {
+  const shapes: Shape[] = [];
+  for (const side of [-1, 1]) {
+    const hip = place([CX + side * 27, BOTTOM - 10]);
+    const foot: Point = [CX + side * (30 + post.stance), FOOT_Y];
+    shapes.push(...tube([hip, foot], 13, pal));
+    shapes.push({
+      d: ellipsePath(foot[0] + side * 2, foot[1], 15.5, 8.8, side * 5),
+      fill: limbGradient(pal, foot[0], foot[1], 15),
+    });
+    shapes.push({ d: ellipsePath(foot[0] - 3, foot[1] - 3.6, 6, 2.3, -8), fill: '#FFFFFF', opacity: 0.4, blur: 0.9 });
+  }
+  return layer('feet', 'static', [CX, FLOOR], shapes);
+}
+
+function shadowLayer(post: Posture): Layer {
+  const rx = 62 + post.stance * 1.2;
+  return layer(
+    'shadow',
+    'static',
+    [CX, FLOOR],
+    [{ d: ellipsePath(CX, FLOOR + 1, rx, 7.5), fill: '#6B3D4F', opacity: 0.17, blur: 4.5 }],
+  );
+}
+
+function sweatLayers(ex: Expression, place: Place): Layer[] {
+  const out: Layer[] = [];
+  const drops: [number, number, number, number, number][] = [
+    [ex.sweat1, CX + 60, CY - 4, 12, 0],
+    [ex.sweat2, CX - 62, CY + 8, 9.5, 0.5],
+  ];
+  drops.forEach(([amount, x, y, size, phase], i) => {
+    if (amount < 0.02) return;
+    const [px, py] = place([x, y]);
+    out.push(
+      layer(
+        `sweat${i}`,
+        'sweat',
+        [px, py],
+        [
+          { d: dropPath(px, py, size * amount), fill: SKY, stroke: SKY_EDGE, strokeWidth: 1.1, opacity: amount },
+          {
+            d: ellipsePath(
+              px - size * 0.13 * amount,
+              py - size * 0.2 * amount,
+              size * 0.1 * amount,
+              size * 0.17 * amount,
+            ),
+            fill: '#FFFFFF',
+            opacity: 0.9 * amount,
+          },
+        ],
+        phase,
+      ),
+    );
   });
-  return [
-    shadow(look.body, sag),
-    ...feet,
-    ...sprout(look.body, sag, INK),
-    { d: outline, fill, stroke: INK, strokeWidth: 5 },
-    ...folds(sag, look.body).map((d) => ({ d, stroke: INK, strokeWidth: 3.2, opacity: 0.85 })),
-    ...face(look, sag, {
-      eyeRx: 12,
-      eyeRy: 14,
-      eyeFill: '#FFFFFF',
-      eyeOutline: INK,
-      eyeOutlineWidth: 3,
-      pupil: INK,
-      lid: INK,
-      bags: mixColor('#B5577F', '#7C6A7C', look.body),
-      mouthWidth: 9,
-    }),
-  ];
+  return out;
 }
 
-export function brainScene(direction: BrainDirection, look: BrainLook, condition: number): BrainScene {
-  const clamped = { face: clamp(look.face), body: clamp(look.body) };
-  const shapes = direction === 'cloud' ? cloud(clamped) : direction === 'sticker' ? sticker(clamped) : gummy(clamped);
-  return { background: backgroundFor(condition), shapes };
+function fogLayers(ex: Expression, place: Place): Layer[] {
+  if (ex.cloud < 0.02) return [];
+  const [cx, cy] = place([CX + 46, CY - RY - 14]);
+  const s = lerp(0.5, 1.08, ex.cloud);
+  const top = mixColor('#F3F4FB', '#C9CDDF', ex.cloud);
+  const bottom = mixColor('#D3D7E8', '#8D93AE', ex.cloud);
+  const fill = {
+    type: 'linear',
+    x1: cx,
+    y1: cy - 14 * s,
+    x2: cx,
+    y2: cy + 14 * s,
+    stops: [
+      [0, top],
+      [1, bottom],
+    ],
+  } as const;
+  const puffs: [number, number, number][] = [
+    [-17, 5, 11],
+    [-5, -4, 14.5],
+    [10, 0, 13],
+    [21, 6, 9.5],
+    [1, 8, 13],
+  ];
+  const shapes: Shape[] = puffs.map(([dx, dy, r]) => ({
+    d: ellipsePath(cx + dx * s, cy + dy * s, r * s, r * s),
+    fill,
+    opacity: ex.cloud,
+  }));
+  shapes.push({
+    d: ellipsePath(cx - 7 * s, cy - 8 * s, 6 * s, 3 * s, -20),
+    fill: '#FFFFFF',
+    opacity: 0.7 * ex.cloud,
+    blur: 1.2,
+  });
+  const layers: Layer[] = [layer('cloud', 'cloud', [cx, cy], shapes)];
+  if (ex.rain > 0.02) {
+    [0, 0.34, 0.67].forEach((phase, i) => {
+      const x = cx + (-9 + i * 10) * s;
+      const y = cy + 21 * s;
+      layers.push(
+        layer(
+          `rain${i}`,
+          'rain',
+          [x, y],
+          [{ d: dropPath(x, y, 6.5), fill: SKY, stroke: SKY_EDGE, strokeWidth: 0.9, opacity: ex.rain }],
+          phase,
+        ),
+      );
+    });
+  }
+  return layers;
+}
+
+function sparkleLayers(ex: Expression, place: Place): Layer[] {
+  if (ex.sparkles < 0.02) return [];
+  const a = ex.sparkles;
+  const specs: [number, number, number, number][] = [
+    [CX - 66, CY - 46, 7.5, 0],
+    [CX + 70, CY - 40, 8.5, 0.37],
+    [CX + 52, CY - 72, 5.5, 0.7],
+  ];
+  // Short mint dashes radiating from the head, up-left and up-right, like cheering lines.
+  const ticks = (side: -1 | 1): Shape[] =>
+    [-14, 0, 14].map((spread) => {
+      const angle = (((side === -1 ? -142 : -38) + spread) * Math.PI) / 180;
+      const at = (r: number) => place([CX + Math.cos(angle) * r, CY - 8 + Math.sin(angle) * r * 0.82]);
+      const [x1, y1] = at(86);
+      const [x2, y2] = at(97);
+      return { d: `M${x1} ${y1} L${x2} ${y2}`, stroke: MINT, strokeWidth: 3.2, opacity: a };
+    });
+  return specs.map(([x, y, r, phase], i) => {
+    const [px, py] = place([x, y]);
+    const shapes: Shape[] = [
+      { d: sparklePath(px, py, r), fill: SUN, stroke: '#F5AE3C', strokeWidth: 1, opacity: a },
+      { d: sparklePath(px, py, r * 0.4), fill: '#FFF6C9', opacity: 0.9 * a },
+    ];
+    if (i === 0) shapes.push(...ticks(-1));
+    if (i === 1) shapes.push(...ticks(1));
+    return layer(`sparkle${i}`, 'sparkle', [px, py], shapes, phase);
+  });
+}
+
+function zzzLayers(ex: Expression, place: Place): Layer[] {
+  if (ex.zzz < 0.02) return [];
+  return [
+    [CX - 82, CY - 50, 7, 0],
+    [CX - 92, CY - 64, 10, 0.34],
+    [CX - 100, CY - 80, 13, 0.67],
+  ].map(([x, y, s, phase], i) => {
+    const [px, py] = place([x, y]);
+    return layer(
+      `zzz${i}`,
+      'zzz',
+      [px, py],
+      [{ d: zPath(px, py, s), stroke: LAVENDER, strokeWidth: 2.6, opacity: ex.zzz }],
+      phase,
+    );
+  });
+}
+
+function badgeLayer(mode: BrainMode, pal: Palette): Layer[] {
+  if (mode === 'live') return [];
+  const [x, y] = [CX + 78, 44];
+  const ring = mode === 'paused' ? '#8F8BA8' : mode === 'stale' ? '#C9A24A' : '#6FB6E8';
+  const shapes: Shape[] = [
+    { d: ellipsePath(x, y + 1.5, 17, 17), fill: '#6B3D4F', opacity: 0.14, blur: 2.5 },
+    { d: ellipsePath(x, y, 16, 16), fill: '#FFFFFF', stroke: ring, strokeWidth: 2.2 },
+  ];
+  if (mode === 'paused') {
+    shapes.push(
+      { d: roundedRectPath(x - 6, y - 7, 4.2, 14, 1.6), fill: ring },
+      { d: roundedRectPath(x + 1.8, y - 7, 4.2, 14, 1.6), fill: ring },
+    );
+  } else if (mode === 'stale') {
+    shapes.push(
+      { d: ellipsePath(x, y, 9.2, 9.2), stroke: ring, strokeWidth: 2 },
+      { d: `M${x} ${y - 5} L${x} ${y} L${x + 4} ${y + 2.6}`, stroke: ring, strokeWidth: 2 },
+    );
+  } else {
+    shapes.push(
+      { d: questionPath(x, y - 1.5, 7.5), stroke: ring, strokeWidth: 2.6 },
+      { d: ellipsePath(x, y + 8, 1.7, 1.7), fill: ring },
+    );
+  }
+  void pal;
+  return [layer('badge', 'badge', [x, y], shapes)];
+}
+
+export function brainScene(
+  lookIn: BrainLook,
+  condition: number,
+  mode: BrainMode = 'live',
+  cosmetics: Cosmetics = {},
+): BrainScene {
+  const look = { face: clamp(lookIn.face), body: clamp(lookIn.body) };
+  const post = postureFor(mode === 'paused' ? 0.8 : look.face, look.body);
+  const grey = mode === 'paused' ? 0.45 : mode === 'stale' ? 0.18 : 0;
+  const pal = tintPalette(paletteFor(look.body, grey), cosmetics.tint);
+  const ex = expressionFor(look.face, mode);
+  const place = makePlace(post);
+  // A paused brain has no live state to show, so its backdrop goes neutral instead of staying mint or slate.
+  const live = backgroundFor(clamp(condition, 0, 100));
+  const background = mode === 'paused' ? mixColor(live, '#E4E6EF', 0.75) : live;
+
+  const layers: Layer[] = [
+    shadowLayer(post),
+    feetLayer(post, pal, place),
+    armLayer(-1, post, pal, place),
+    armLayer(1, post, pal, place),
+    bodyLayer(pal, post, place),
+    ...faceLayers(pal, ex, place),
+    ...hatLayers(cosmetics.hat, place),
+    ...sweatLayers(ex, place),
+    ...fogLayers(ex, place),
+    ...sparkleLayers(ex, place),
+    ...zzzLayers(ex, place),
+    ...badgeLayer(mode, pal),
+  ];
+  return { size: BOX, background, room: roomLayers(cosmetics.room, background), layers };
 }
