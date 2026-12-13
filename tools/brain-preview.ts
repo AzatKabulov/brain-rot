@@ -1,68 +1,171 @@
 /**
- * Writes design/brain-sketches.html: every art direction across the preset states.
+ * Writes design/brain-design.html: the brain companion across states, channels, and special modes.
  * Run with `npm run brain:preview`, then open the file in a browser.
  */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { STATE_LABELS } from '../src/domain/condition/curve';
-import { BRAIN_PRESETS } from '../src/ui/brain/presets';
-import { BRAIN_DIRECTIONS, brainScene, lookFromLoads } from '../src/ui/brain/scene';
+import { COSMETIC_CATALOG } from '../src/domain/rewards/catalog';
+import { BAND_EXAMPLES, BRAIN_PRESETS } from '../src/ui/brain/presets';
+import { brainScene, lookFromLoads } from '../src/ui/brain/scene';
 import { sceneToSvg } from '../src/ui/brain/svg';
+import type { BrainMode, Cosmetics } from '../src/ui/brain/types';
 
-const rows = BRAIN_DIRECTIONS.map((direction) => {
-  const cells = BRAIN_PRESETS.map((preset, i) => {
+let uid = 0;
+const draw = (
+  face: number,
+  body: number,
+  condition: number,
+  size: number,
+  mode: BrainMode = 'live',
+  cosmetics: Cosmetics = {},
+) => sceneToSvg(brainScene({ face, body }, condition, mode, cosmetics), size, `p${uid++}`);
+
+const figure = (svg: string, title: string, sub = '') =>
+  `<figure>${svg}<figcaption><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</figcaption></figure>`;
+
+const bands = BAND_EXAMPLES.map((example) => {
+  const look = lookFromLoads(example.fog, example.buildup);
+  return figure(
+    draw(look.face, look.body, look.condition, 210),
+    example.name,
+    `condition ${Math.round(look.condition)} · face ${look.face.toFixed(2)} · body ${look.body.toFixed(2)}`,
+  );
+}).join('');
+
+const channelValues = [0, 0.5, 0.9];
+const matrix = channelValues
+  .map((body) =>
+    channelValues
+      .map((face) => {
+        const condition = 100 * (1 - 0.5 * (face + body));
+        return figure(draw(face, body, condition, 170), `Face ${face} · Body ${body}`);
+      })
+      .join(''),
+  )
+  .join('');
+
+const specials = (['paused', 'stale', 'gathering'] as const)
+  .map((mode) => {
+    const label = { paused: 'Paused: not tracking', stale: 'Stale: old synced data', gathering: 'Gathering data' }[
+      mode
+    ];
+    const look = mode === 'gathering' ? { face: 0.1, body: 0.1 } : { face: 0.45, body: 0.4 };
+    return figure(draw(look.face, look.body, 100 * (1 - 0.5 * (look.face + look.body)), 210, mode), label);
+  })
+  .join('');
+
+const steps = Array.from({ length: 11 }, (_, i) => i / 10);
+const strip = steps
+  .map((t) => figure(draw(t, t * 0.8, 100 * (1 - 0.5 * (t + t * 0.8)), 150), `${Math.round(t * 100)}%`))
+  .join('');
+
+const closeUps = BRAIN_PRESETS.filter((p) =>
+  ['Fresh', 'Typical evening', 'Heavy evening', 'Exhausted'].includes(p.name),
+)
+  .map((preset) => {
     const look = lookFromLoads(preset.fog, preset.buildup);
-    const svg = sceneToSvg(brainScene(direction.id, look, look.condition), 168, `${direction.id}-${i}`);
-    return `<figure>${svg}<figcaption><b>${preset.name}</b><span>${Math.round(look.condition)} · ${
-      STATE_LABELS[look.state]
-    }</span><span class="dim">face ${look.face.toFixed(2)} · body ${look.body.toFixed(2)}</span></figcaption></figure>`;
-  }).join('');
-  return `<section><h2>${direction.name}</h2><p>${direction.note}</p><div class="row">${cells}</div></section>`;
-}).join('');
+    return figure(
+      draw(look.face, look.body, look.condition, 330),
+      preset.name,
+      `${Math.round(look.condition)} · ${STATE_LABELS[look.state]}`,
+    );
+  })
+  .join('');
 
-const closeUpStates = ['Fresh', 'Heavy evening', 'Exhausted'];
-const closeUps = BRAIN_DIRECTIONS.map((direction) => {
-  const cells = BRAIN_PRESETS.filter((p) => closeUpStates.includes(p.name))
-    .map((preset, i) => {
-      const look = lookFromLoads(preset.fog, preset.buildup);
-      const svg = sceneToSvg(brainScene(direction.id, look, look.condition), 300, `close-${direction.id}-${i}`);
-      return `<figure class="big">${svg}<figcaption><b>${direction.name} · ${preset.name}</b></figcaption></figure>`;
-    })
+// Cosmetics: every shop item on a thriving and a worn-out brain (so the expression and the sag still read), and every
+// room at three conditions (so the backdrop wash still shows how the brain is doing).
+const MOODS = [
+  { name: 'Thriving', look: lookFromLoads(0, 0) },
+  { name: 'Tired', look: lookFromLoads(90, 80) },
+  { name: 'Exhausted', look: lookFromLoads(256, 150) },
+];
+const dressed = (slot: 'hat' | 'tint' | 'room', moods = MOODS.slice(0, 2)) =>
+  COSMETIC_CATALOG.filter((item) => item.slot === slot)
+    .map((item) =>
+      moods
+        .map((m) =>
+          figure(
+            draw(m.look.face, m.look.body, m.look.condition, 170, 'live', { [slot]: item.id }),
+            item.name,
+            `${m.name} · ${item.price} coins`,
+          ),
+        )
+        .join(''),
+    )
     .join('');
-  return `<div class="row">${cells}</div>`;
-}).join('');
+const hats = dressed('hat');
+const tints = dressed('tint');
+const rooms = dressed('room', MOODS);
+const outfit = MOODS.map((m) =>
+  figure(
+    draw(m.look.face, m.look.body, m.look.condition, 250, 'live', { hat: 'hat-party', tint: 'tint-mint', room: 'room-garden' }),
+    `${m.name}, all three at once`,
+  ),
+).join('');
 
 const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Brain sketches</title>
+<title>Brain companion design</title>
 <style>
-  :root { color-scheme: light; --ink: #3b2340; --dim: #8a7a8c; }
-  body { margin: 0; padding: 24px 16px 48px; font: 14px/1.4 system-ui, sans-serif; color: var(--ink); background: #fff8fb; }
-  h1 { margin: 0 0 4px; font-size: 22px; }
-  .lead { margin: 0 0 24px; color: var(--dim); max-width: 760px; }
-  h2 { margin: 28px 0 2px; font-size: 18px; }
-  section p { margin: 0 0 12px; color: var(--dim); }
-  .row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; }
-  figure { margin: 0; flex: 0 0 auto; width: 168px; }
-  figure.big { width: 300px; }
+  :root { color-scheme: light; --ink: #4a2c2a; --dim: #8f7a7c; }
+  body { margin: 0; padding: 28px 18px 56px; font: 14px/1.45 system-ui, sans-serif; color: var(--ink); background: #fff8f4; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  h2 { margin: 36px 0 2px; font-size: 18px; }
+  p { margin: 0 0 12px; color: var(--dim); max-width: 760px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 170px); gap: 14px; }
+  .strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+  figure { margin: 0; }
   figcaption { display: flex; flex-direction: column; font-size: 12px; margin-top: 6px; }
-  .dim { color: var(--dim); }
+  figcaption span { color: var(--dim); }
 </style>
 </head>
 <body>
-<h1>Brain sketches: three directions</h1>
-<p class="lead">Generated by <code>npm run brain:preview</code> from <code>src/ui/brain/scene.ts</code>, the same geometry the app draws with Skia.
-Fog drives the face (reacts within minutes); build-up drives the body (changes over days). Values use halving load 150.</p>
-${rows}
-<section><h2>Close-ups</h2><p>Fresh, heavy evening, and exhausted at a larger size.</p>${closeUps}</section>
+<h1>Brain companion</h1>
+<p>Drawn in code (<code>src/ui/brain</code>). Generated by <code>npm run brain:preview</code> from the same geometry the app draws with Skia.
+Fog drives the face and reacts within minutes. Build-up drives the body: color, sag, and arms change over days.</p>
+
+<h2>Five states</h2>
+<p>One representative moment per condition band.</p>
+<div class="row">${bands}</div>
+
+<h2>Face and body are independent</h2>
+<p>Columns raise fog (face 0, 0.5, 0.9). Rows raise build-up (body 0, 0.5, 0.9). A rough evening on a good week still looks lively; a rough week shows even with a rested face.</p>
+<div class="grid3">${matrix}</div>
+
+<h2>Special states</h2>
+<div class="row">${specials}</div>
+
+<h2>Continuous transition</h2>
+<p>Face 0 to 1 with body following at 80%. Every frame is a real intermediate value, not a crossfade.</p>
+<div class="strip">${strip}</div>
+
+<h2>Close-ups</h2>
+<div class="row">${closeUps}</div>
+
+<h2>Hats</h2>
+<p>Each hat on a thriving and a tired brain. A hat follows the head: it sinks and leans with the body, and sways a little on its own in the app.</p>
+<div class="row">${hats}</div>
+
+<h2>Colors</h2>
+<p>Only the body changes hue; the eyes, brows, mouth, and tongue keep their color so every expression reads the same.</p>
+<div class="row">${tints}</div>
+
+<h2>Rooms</h2>
+<p>Each room at three conditions. A light wash of the condition backdrop stays over the room, so a worn-out brain still looks like it is having a worse day.</p>
+<div class="row">${rooms}</div>
+
+<h2>Everything at once</h2>
+<div class="row">${outfit}</div>
 </body>
 </html>
 `;
 
-const out = join(__dirname, '..', 'design', 'brain-sketches.html');
+const out = join(__dirname, '..', 'design', 'brain-design.html');
 writeFileSync(out, html);
 console.log(`Wrote ${out}`);

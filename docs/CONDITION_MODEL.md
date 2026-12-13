@@ -2,7 +2,7 @@
 
 Version 2, 11 October 2026. This is the single source for the brain's game rules and numbers. Rules marked *decided* are your choices from [DECISIONS.md](DECISIONS.md); everything else is an engineering proposal tuned by simulation. All values are game-design choices, not measurements of brain health.
 
-The executable reference is [design/condition_sim.py](../design/condition_sim.py). `python design/condition_sim.py` runs 22 regression checks, then prints every table in §8. The TypeScript engine must match it exactly (PLAN.md, Phase 2).
+The executable reference is [design/condition_sim.py](../design/condition_sim.py). `python design/condition_sim.py` runs 30 regression checks, then prints every table in §8. The TypeScript engine (`src/domain/condition/engine.ts`) matches it within 1e-9 on exported fixtures.
 
 ## 1. Design goals
 
@@ -127,15 +127,20 @@ The brain shows what is known *now*:
 - **iPhone** *(decided)*: shows the shared brain computed from synced Android observations plus focus sessions from both phones.
   - Every value is "as of" Android's last coverage time and carries a source and freshness label, such as "Android · updated 12 min ago".
   - With no Android data for over 2 hours, the brain shows a stale state.
-  - During a focus session on the iPhone, recovery is shown as *projected* until Android data covers that time.
+  - During a focus session on the iPhone, recovery is shown as *projected* until Android data covers that time. Only time after Android's last observation, inside an iPhone session, is projected, as rest; the time between sessions stays frozen like a gap. The projection stops after 24 hours, because unobserved time never changes the brain.
+  - When Android reports the time, real observations replace the projection: Android minutes in tracked apps during an iPhone session are not eligible.
+  - Sessions from both phones feed the same brain on both phones. If two overlap (both worked offline), the earlier session keeps the shared minutes and the later one counts only from the moment the earlier one ended.
   - The iPhone is never paused just because it is an iPhone, and it never claims iPhone inactivity.
 
 ### 4.8 Coins (separate from condition)
 
 - **Earning:** 1 coin per eligible focus minute in a qualified session. Each completed block adds 1 coin per 5 eligible minutes, up to 5.
 - **Daily cap:** 150 coins per local day, by session start. This is an internal balancing limit, not a usage target.
-- **Unobserved time:** time without Android coverage still earns coins but is labeled timer-based. Condition never credits unobserved time.
-- **Settling:** grants settle once, keyed by session, block, and kind. On the iPhone they settle when Android coverage reaches the session end, or after 24 hours as timer-based.
+- **Unobserved time:** unobserved (gap) minutes inside a block count toward coins, and the result is labeled "counted on the timer". Condition never credits unobserved time.
+- **Rounding:** time is rounded to the millisecond, then floored to whole minutes, so a float error never loses a minute.
+- **Flexible routine:** stopping a flexible block counts as completing it.
+- **Settling:** grants settle once, keyed by session, block, and kind. On the iPhone they settle when Android coverage reaches the session end, or after 24 hours as timer-based. An iPhone with no Android phone linked settles immediately as timer-based.
+- **Across phones:** the daily cap counts every grant a phone knows about, so two phones settling offline at the same moment can exceed it slightly. A purchase made on both phones offline is kept once (the first to reach the server), and both balances agree.
 - **Independence:** coins never depend on condition, and nothing purchasable changes condition.
 
 ### 4.9 Parameters
@@ -174,9 +179,12 @@ The engine runs on absolute time and has no concept of a day. Time zones only af
 Implementers follow this section; the simulator implements it exactly.
 
 - **Inputs:**
-  - One chronological list of observation intervals (tracked use, untracked use, rest, gap). It must be non-overlapping and contiguous, with tracked-use intervals carrying a visit ID.
+  - One chronological list of observation intervals (tracked use, untracked use, rest, gap). It must be non-overlapping and contiguous, with tracked-use intervals carrying a visit ID. A visit may span several consecutive use intervals that share an ID (a short interruption inside a visit); interleaved IDs are rejected.
   - Focus sessions (blocks with planned ends, plus the actual end).
   - A versioned parameter set.
+  - Optionally an initial `(fog, build-up)` state at the start of the list. This is how a settled snapshot continues a pruned timeline, and it decays like live state.
+- **Opening impulse:** the opening cost is added when a visit's cumulative tracked time reaches 60 seconds, including across a short interruption inside it.
+- **Results:** after the run, each session reports per block its eligible, tracked, and unobserved time, whether it completed, and the bonus. Rewards read this, so coins and the brain share one source.
 - **Query:** `state(T)` returns fog and build-up as known at time T. Classification uses only what is known at T: a break's length so far and a session's eligible minutes so far.
 - **Exactness:** inputs are constant between event boundaries, so every step uses closed forms:
   - Scrolling: `fog += 60·Δt`
@@ -187,7 +195,7 @@ Implementers follow this section; the simulator implements it exactly.
 - **Snapshots:** store (time, fog, build-up, parameter version) only at *settled* instants, meaning no pending break, pending session, or visit short of 60 seconds. Late data triggers recomputation from the last settled snapshot before it.
 - **Idempotency:** observations are de-duplicated by device, package, event type, and timestamp. Bonuses and coins are keyed by session, block, and kind. Sessions may not overlap; the sync layer resolves cross-device overlaps first (ARCHITECTURE.md §9).
 - **Selection history:** changes to tracked apps apply from the moment they're made. Unselecting an app never rewrites its past effect.
-- **Required tests:** the simulator's 22 checks.
+- **Required tests:** the simulator's 30 checks, including:
   - Midnight continuity
   - 9- versus 10-minute breaks
   - Retroactive credit
@@ -202,10 +210,14 @@ Implementers follow this section; the simulator implements it exactly.
   - Query-order independence
   - Sampling independence
   - Monotonicity (more scrolling never helps)
+  - An initial snapshot decays like live state, and tracked use adds to it
+  - A visit split by a short interruption opens at cumulative 60 seconds; two separate short visits open nothing
+  - Interleaved visit IDs are rejected
+  - Session results report eligible, tracked, and unobserved time per block
 
 ## 7. Explaining the brain to the user
 
-- **Two visual channels.** Fog drives the face: eyes, sweat, a dizzy swirl. Build-up drives the body: color saturation, droop, wilting. The face reacts within minutes and the body over days, so both "rough evening" and "rough week" read at a glance.
+- **Two visual channels.** Fog drives the face: eyes, brows, mouth, sweat, and a fog cloud that grows into rain. Build-up drives the body: color, sag, arm droop, and stance. The face reacts within minutes and the body over days, so both "rough evening" and "rough week" read at a glance. The drawing is described in PRODUCT_SPEC §5.4 and shown in `design/brain-design.html`.
 - **Exact "why" lines.** The model is linear in its inputs, so each session's share of current load can be computed exactly, for example "Most of tonight's fog is from 21:10–21:55 on TikTok."
 - **Forecasts.** The same functions answer what-if questions, for example "Focus for 25 minutes now: about 74." "Rest your phone tonight: wake up around 81."
 - **Wording.** "Fog" and "build-up" are game terms. Never use "dopamine", "damage", "IQ", or medical claims.
