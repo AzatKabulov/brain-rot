@@ -9,3 +9,12 @@ export const BRAIN_PRESETS: readonly { name: string; fog: number; buildup: numbe
   { name: 'Rough week, fresh evening', fog: 0, buildup: 141 },
   { name: 'Good week, rough night', fog: 256, buildup: 10 },
 ];
+
+/** The five condition bands, one representative moment each. */
+export const BAND_EXAMPLES: readonly { name: string; fog: number; buildup: number }[] = [
+  { name: 'Thriving', fog: 0, buildup: 0 },
+  { name: 'Calm', fog: 38, buildup: 30 },
+  { name: 'Tired', fog: 90, buildup: 80 },
+  { name: 'Frazzled', fog: 150, buildup: 130 },
+  { name: 'Exhausted', fog: 256, buildup: 150 },
+];

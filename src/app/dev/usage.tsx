@@ -202,7 +202,7 @@ export default function UsageSignals() {
                 <Mono key={`${visit.packageName}-${visit.start}`}>
                   {formatTime(visit.start)} {visit.isOpening ? '● opening' : '○ quick  '}{' '}
                   {formatDuration(visit.activeMs).padStart(7)} {label(visit.packageName)}
-                  {visit.truncated ? ' (started earlier)' : ''}
+                  {visit.start <= capture.from ? ' (started earlier)' : ''}
                 </Mono>
               ))}
           </Card>

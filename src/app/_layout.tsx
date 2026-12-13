@@ -1,28 +1,14 @@
-// Defines the background reconciliation task at startup (Android only; see the module).
+// Defines the background reconciliation task at startup. Metro loads background.android.ts on Android and
+// a no-op stub everywhere else, so the iPhone and web never import the native job modules.
 import '@/platform/background';
 
-import { Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-
-import { devColors } from '@/ui/dev';
+import { FontGate } from '@/ui/fonts';
+import { RootStack } from '@/ui/RootStack';
 
 export default function RootLayout() {
   return (
-    <>
-      <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerStyle: { backgroundColor: devColors.background },
-          headerTintColor: devColors.ink,
-          headerShadowVisible: false,
-          contentStyle: { backgroundColor: devColors.background },
-        }}>
-        <Stack.Screen name="index" options={{ title: 'Brainrot' }} />
-        <Stack.Screen name="dev/usage" options={{ title: 'Usage signals' }} />
-        <Stack.Screen name="dev/focus" options={{ title: 'Focus monitor' }} />
-        <Stack.Screen name="dev/background" options={{ title: 'Background job' }} />
-        <Stack.Screen name="dev/brain" options={{ title: 'Brain sketches' }} />
-      </Stack>
-    </>
+    <FontGate>
+      <RootStack />
+    </FontGate>
   );
 }
