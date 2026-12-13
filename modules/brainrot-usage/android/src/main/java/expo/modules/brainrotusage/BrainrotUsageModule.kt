@@ -15,10 +15,17 @@ import expo.modules.kotlin.records.Record
 class FocusMonitorConfig : Record {
   @Field val sessionId: String = ""
   @Field val packages: List<String> = emptyList()
+
+  /** Flat list start0, end0, start1, end1, … (epoch ms): reminders fire only inside these work windows. */
+  @Field val windows: List<Double> = emptyList()
   @Field val untilMs: Double = 0.0
   @Field val cooldownMs: Double = 300_000.0
   @Field val pollMs: Double = 5_000.0
+  @Field val remind: Boolean = true
   @Field val messages: List<String> = emptyList()
+  @Field val blockDoneText: String = "Focus block complete."
+  @Field val breakOverText: String = "Break's over."
+  @Field val sessionDoneText: String = "Focus session complete."
 }
 
 class BrainrotUsageModule : Module() {
