@@ -2,6 +2,7 @@
 
     python design/condition_sim.py           run the regression checks, then print the doc tables
     python design/condition_sim.py --check   run the regression checks only
+    python design/condition_sim.py --export-fixtures PATH   write the TypeScript parity fixtures
 
 The Engine class is the executable specification that the TypeScript engine must match
 (PLAN.md, Phase 2). Synthetic days are seeded and reproducible. Replace them with an exported
@@ -56,7 +57,7 @@ class Interval:
     start: float  # hours since day 0, 00:00 local
     end: float
     kind: str
-    visit: int | None = None  # every USE interval is one visit
+    visit: int | None = None  # USE intervals carry a visit id; one visit may span several intervals
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ class Session:
 def validate_timeline(tl):
     if not tl:
         raise ValueError("empty timeline")
-    visits = set()
+    seen, last_visit = set(), None
     for iv in tl:
         if iv.end - iv.start <= EPS:
             raise ValueError(f"empty or reversed interval at {iv.start:.6f}")
@@ -83,10 +84,11 @@ def validate_timeline(tl):
             raise ValueError(f"unknown observation kind {iv.kind!r}")
         if (iv.kind == USE) != (iv.visit is not None):
             raise ValueError("USE intervals, and only USE intervals, carry a visit id")
-        if iv.visit is not None:
-            if iv.visit in visits:
-                raise ValueError(f"visit {iv.visit} appears twice")
-            visits.add(iv.visit)
+        if iv.visit is not None and iv.visit != last_visit:
+            if iv.visit in seen:  # a visit's intervals are consecutive among tracked-use intervals
+                raise ValueError(f"visit {iv.visit} is interleaved with another visit")
+            seen.add(iv.visit)
+            last_visit = iv.visit
     for a, b in zip(tl, tl[1:]):
         if abs(a.end - b.start) > EPS:
             raise ValueError(f"timeline is not one chronological sequence at {a.end:.6f} -> {b.start:.6f}")
@@ -99,9 +101,11 @@ class Engine:
     qualified by T earns nothing yet; once it qualifies, its first minutes are credited as well.
     """
 
-    def __init__(self, p, timeline, sessions=()):
+    def __init__(self, p, timeline, sessions=(), initial=(0.0, 0.0)):
+        """`initial` is the (fog, build-up) state at the start of the timeline: a settled snapshot."""
         validate_timeline(timeline)
         self.p = p
+        self.initial = initial
         self.tl = list(timeline)
         self.sessions = sorted(sessions, key=lambda s: s.blocks[0].start)
         self.iv_starts = [iv.start for iv in self.tl]
@@ -140,42 +144,54 @@ class Engine:
         """Eligible minutes, qualification time and completion bonuses, each decided once."""
         p = self.p
         need = p.focus_qualify_min * MINUTE
-        self.windows, self.qualified_at, self.bonuses = [], [], []
+        self.windows, self.qualified_at, self.bonuses, self.results = [], [], [], []
         previous_end = -INF
         for si, s in enumerate(self.sessions):
             if s.blocks[0].start < previous_end - EPS:
                 raise ValueError("focus sessions overlap")
             previous_end = s.end
-            got, q = 0.0, None
+            got, q, blocks = 0.0, None, []
             for b in s.blocks:
                 a, e = b.start, min(b.planned_end, s.end)
+                detail = {"eligible": 0.0, "use": 0.0, "gap": 0.0, "completed": False,
+                          "bonus": None}  # hours; bonus = (fog factor, build-up factor)
+                blocks.append(detail)
                 if e - a <= EPS:
                     continue
                 self.windows.append((a, e, si))
-                eligible = 0.0
                 for x, y, kind in self._clip(a, e):
                     if kind in AWAY:
                         if q is None and got + (y - x) >= need - EPS:
                             q = x + (need - got)
                         got += y - x
-                        eligible += y - x
-                completed = s.end >= b.planned_end - EPS
-                if completed and q is not None and q <= b.planned_end + EPS:
-                    minutes = eligible / MINUTE
+                        detail["eligible"] += y - x
+                    elif kind == USE:
+                        detail["use"] += y - x
+                    elif kind == GAP:
+                        detail["gap"] += y - x
+                detail["completed"] = s.end >= b.planned_end - EPS
+                if detail["completed"] and q is not None and q <= b.planned_end + EPS:
+                    minutes = detail["eligible"] / MINUTE
                     share = minutes / ((b.planned_end - b.start) / MINUTE)
                     m = min(minutes, p.bonus_max_min) * share
-                    self.bonuses.append((b.planned_end, 1 - p.bonus_fog_per_min * m,
-                                         1 - p.bonus_buildup_per_min * m))
+                    detail["bonus"] = (1 - p.bonus_fog_per_min * m, 1 - p.bonus_buildup_per_min * m)
+                    self.bonuses.append((b.planned_end, *detail["bonus"]))
             self.qualified_at.append(q)
+            self.results.append({"id": s.id, "qualified_at": q, "blocks": blocks})
         self.windows.sort()
         self.window_starts = [w[0] for w in self.windows]
 
     def _build_pieces(self):
         p = self.p
-        impulses = []
+        impulses, active = [], {}
+        need_open = p.opening_qualify_min * MINUTE
         for iv in self.tl:
-            if iv.kind == USE and iv.end - iv.start >= p.opening_qualify_min * MINUTE - EPS:
-                impulses.append((iv.start + p.opening_qualify_min * MINUTE, 0, "open", None))
+            if iv.kind != USE:
+                continue
+            got, dur = active.get(iv.visit, 0.0), iv.end - iv.start
+            if got < need_open - EPS <= got + dur:
+                impulses.append((iv.start + (need_open - got), 0, "open", None))
+            active[iv.visit] = got + dur
         for t, ff, bf in self.bonuses:
             impulses.append((t, 1, "bonus", (ff, bf)))
         times = self.iv_starts + [self.tl[-1].end]
@@ -235,7 +251,7 @@ class Engine:
 
     def _build_trajectory(self):
         """Settled trajectory: the state before each cut's impulses, using final classifications."""
-        fog = bu = 0.0
+        fog, bu = self.initial
         self.before = []
         for k in range(len(self.cuts)):
             self.before.append((fog, bu))
@@ -560,6 +576,47 @@ def run_checks():
         ok &= Engine(p, b).load_at(b[-1].end) >= Engine(p, a).load_at(a[-1].end) - 1e-9
     check("more tracked use never produces a lower load (300 random timelines)", ok)
 
+    # An initial snapshot (a settled state at the start of the timeline) decays like live state.
+    k_bu = LN2 / p.buildup_half_life_h
+    e = Engine(p, _timeline((120, REST)), initial=(100.0, 40.0))
+    f, b = e.state_at(2.0)
+    check("an initial snapshot decays like live state",
+          close(f, 100.0 * math.exp(-k_rest * 2.0)) and close(b, 40.0 * math.exp(-k_bu * 2.0)))
+    e = Engine(p, _timeline((60, USE)), initial=(10.0, 5.0))
+    check("tracked use adds to an initial snapshot", close(e.state_at(1.0)[0], 10.0 + 60.0 + p.opening_cost))
+
+    # A visit that spans two intervals (a quick lock and unlock) opens once its cumulative time reaches 60 s.
+    def two_part_visit(first_s, second_s, same_visit):
+        a, b2 = first_s / 3600.0, second_s / 3600.0
+        t0 = 1.0
+        tl = [Interval(0.0, t0, REST),
+              Interval(t0, t0 + a, USE, 0),
+              Interval(t0 + a, t0 + a + 5 / 3600.0, UNTRACKED),
+              Interval(t0 + a + 5 / 3600.0, t0 + a + 5 / 3600.0 + b2, USE, 0 if same_visit else 1),
+              Interval(t0 + a + 5 / 3600.0 + b2, t0 + 1.0, REST)]
+        e2 = Engine(p, tl)
+        return e2.state_at(t0 + a + 5 / 3600.0 + b2)[0]
+
+    check("a visit split by a short interruption opens when its cumulative time reaches 60 s",
+          close(two_part_visit(40, 30, True), 70 / 60.0 + p.opening_cost))
+    check("two separate visits of 40 s and 30 s open nothing", close(two_part_visit(40, 30, False), 70 / 60.0))
+    check("a split visit that stays under 60 s opens nothing", close(two_part_visit(30, 20, True), 50 / 60.0))
+    try:
+        Engine(p, [Interval(0.0, 1.0, USE, 0), Interval(1.0, 2.0, USE, 1), Interval(2.0, 3.0, USE, 0)])
+        check("interleaved visit ids are rejected", False)
+    except ValueError:
+        check("interleaved visit ids are rejected", True)
+
+    s = Session("s", (Block(1.0, 1.0 + 25 * MINUTE),), 1.0 + 25 * MINUTE)
+    tl = _timeline((60, REST), (10, REST), (5, USE), (10, REST), (60, REST))
+    block = Engine(p, tl, [s]).results[0]["blocks"][0]
+    check("session results report eligible, tracked, and unobserved time per block",
+          close(block["eligible"], 20 * MINUTE) and close(block["use"], 5 * MINUTE) and block["gap"] == 0.0)
+    tl = _timeline((60, REST), (10, REST), (5, GAP), (10, REST), (60, REST))
+    block = Engine(p, tl, [s]).results[0]["blocks"][0]
+    check("unobserved minutes inside a block are reported as a gap, not eligible",
+          close(block["eligible"], 20 * MINUTE) and close(block["gap"], 5 * MINUTE))
+
     print(f"\n{len(failures)} failed" if failures else "\nAll checks passed")
     return not failures
 
@@ -796,12 +853,135 @@ def situations_table():
     print(f"| Usage access off from 12:00 to 12:00 the next day | {mean(before):.0f} before, {mean(after):.0f} after |")
 
 
+def _camel(name):
+    head, *rest = name.split("_")
+    return head + "".join(w.capitalize() for w in rest)
+
+
+MS_PER_HOUR = 3_600_000
+
+
+def _ms(hours):
+    return round(hours * MS_PER_HOUR)
+
+
+def _quantize(tl, sessions):
+    """Round every boundary to a whole millisecond, then rebuild from those ms values, so the TypeScript
+    engine receives exactly the same inputs (hours = ms / 3_600_000 in both languages)."""
+    h = lambda ms: ms / MS_PER_HOUR
+    q_tl = [Interval(h(_ms(iv.start)), h(_ms(iv.end)), iv.kind, iv.visit) for iv in tl]
+    q_tl = [iv for iv in q_tl if iv.end - iv.start > EPS]
+    q_sessions = [Session(se.id, tuple(Block(h(_ms(b.start)), h(_ms(b.planned_end))) for b in se.blocks),
+                          h(_ms(se.end))) for se in sessions]
+    return q_tl, q_sessions
+
+
+def _scenario(name, tl, sessions=(), params=None, initial=(0.0, 0.0)):
+    p = Params(**(params or {}))
+    tl, sessions = _quantize(tl, list(sessions))
+    e = Engine(p, tl, sessions, initial)
+    times = {_ms(iv.start) for iv in tl} | {_ms(tl[-1].end)}
+    times |= {(_ms(iv.start) + _ms(iv.end)) // 2 for iv in tl}
+    for se in sessions:
+        times |= {_ms(b.start) for b in se.blocks} | {_ms(b.planned_end) for b in se.blocks} | {_ms(se.end)}
+    first, last = _ms(tl[0].start), _ms(tl[-1].end)
+    times |= set(range(first, last + 1, 17 * 60_000))
+    queries = sorted(t for t in times if first <= t <= last)
+    if len(queries) > 420:  # keep the fixture small: a thinned sample that still includes the ends
+        keep = {first, last} | set(queries[:: max(1, len(queries) // 400)])
+        queries = sorted(keep)
+    states = [list(e.state_at(t / MS_PER_HOUR)) for t in queries]
+    results = []
+    for res in e.results:  # the engine sorts sessions by start; its results carry their own ids
+        results.append({
+            "id": res["id"],
+            "qualifiedAtMs": None if res["qualified_at"] is None else res["qualified_at"] * MS_PER_HOUR,
+            "blocks": [{"eligibleMs": b["eligible"] * MS_PER_HOUR, "useMs": b["use"] * MS_PER_HOUR,
+                        "gapMs": b["gap"] * MS_PER_HOUR, "completed": b["completed"],
+                        "bonus": None if b["bonus"] is None else list(b["bonus"])} for b in res["blocks"]],
+        })
+    return {
+        "name": name,
+        "params": {_camel(k): v for k, v in (params or {}).items()},
+        "initial": list(initial),
+        "intervals": [[_ms(iv.start), _ms(iv.end), iv.kind, iv.visit] for iv in tl],
+        "sessions": [{"id": se.id, "blocks": [[_ms(b.start), _ms(b.planned_end)] for b in se.blocks], "endMs": _ms(se.end)}
+                     for se in sessions],
+        "queries": queries,
+        "expected": {"states": states, "final": list(e.final), "sessions": results},
+    }
+
+
+def export_fixtures(path):
+    import json
+    import os
+
+    scenarios = []
+    seq = lambda *parts: list(_timeline(*parts))
+    scenarios.append(_scenario("rest-and-use", seq((60, REST), (30, USE), (25, REST), (2, USE), (90, REST), (45, UNTRACKED),
+                                                   (3, USE), (15, UNTRACKED), (60, REST))))
+    scenarios.append(_scenario("short-breaks-earn-nothing", seq((30, USE), (9, REST), (4, USE), (9, UNTRACKED), (4, USE), (10, REST),
+                                                              (20, UNTRACKED), (5, USE), (60, REST))))
+    scenarios.append(_scenario("gap-freezes-and-ends-breaks", seq((60, REST), (30, USE), (6, REST), (6, GAP), (6, REST), (5, USE),
+                                                                (120, GAP), (40, REST), (10, USE), (30, REST))))
+    scenarios.append(_scenario("openings-at-the-threshold", seq((20, REST), (59 / 60, USE), (20, REST), (1.0, USE), (20, REST),
+                                                              (61 / 60, USE), (60, REST))))
+    two = [Interval(0.0, 1.0, REST), Interval(1.0, 1.0 + 40 / 3600, USE, 0),
+           Interval(1.0 + 40 / 3600, 1.0 + 45 / 3600, UNTRACKED), Interval(1.0 + 45 / 3600, 1.0 + 75 / 3600, USE, 0),
+           Interval(1.0 + 75 / 3600, 2.0, REST), Interval(2.0, 2.0 + 90 / 3600, USE, 1),
+           Interval(2.0 + 90 / 3600, 2.0 + 95 / 3600, UNTRACKED), Interval(2.0 + 95 / 3600, 2.0 + 125 / 3600, USE, 1),
+           Interval(2.0 + 125 / 3600, 4.0, REST)]
+    scenarios.append(_scenario("visits-spanning-intervals", two))
+
+    def focus(start_h, blocks, stop=None):
+        t, out = start_h, []
+        for work, rest in blocks:
+            out.append(Block(t, t + work * MINUTE))
+            t += (work + rest) * MINUTE
+        return Session("f", tuple(out), out[-1].planned_end if stop is None else start_h + stop * MINUTE)
+
+    base = (60, REST)
+    scenarios.append(_scenario("focus-clean-block", seq(base, (60, UNTRACKED), (60, REST)), [focus(1.0, [(25, 0)])]))
+    scenarios.append(_scenario("focus-with-tracked-minutes", seq(base, (10, UNTRACKED), (5, USE), (10, UNTRACKED), (60, REST)),
+                               [focus(1.0, [(25, 0)])]))
+    scenarios.append(_scenario("focus-ended-early-9-eligible", seq(base, (4, UNTRACKED), (3, USE), (5, UNTRACKED), (60, REST)),
+                               [focus(1.0, [(25, 0)], stop=12)]))
+    scenarios.append(_scenario("focus-ended-early-10-eligible", seq(base, (4, UNTRACKED), (2, USE), (6, UNTRACKED), (60, REST)),
+                               [focus(1.0, [(25, 0)], stop=12)]))
+    scenarios.append(_scenario("focus-two-blocks-with-gap", seq(base, (20, UNTRACKED), (6, GAP), (14, UNTRACKED), (5, REST),
+                                                              (25, UNTRACKED), (60, REST)),
+                               [focus(1.0, [(25, 5), (25, 0)])]))
+    scenarios.append(_scenario("initial-state-and-custom-params", seq((30, USE), (50, REST), (40, UNTRACKED), (20, USE), (90, REST)),
+                               params={"opening_cost": 1.0, "break_qualify_min": 5.0, "focus_qualify_min": 8.0,
+                                       "buildup_share": 0.2, "rest_half_life_h": 1.0},
+                               initial=(120.0, 60.0)))
+
+    typical, heavy = habit(120, 45), habit(240, 80)
+    for seed in (1, 2, 3):
+        day = DayPlan(visits=45, minutes=120, focus=(FocusPlan(20.0), FocusPlan(10.0, blocks=((25, 5), (25, 0)), stop_after_min=40)))
+        tl, sessions = generate([typical, day, heavy], seed)
+        scenarios.append(_scenario(f"generated-three-days-seed-{seed}", tl, sessions,
+                                   initial=(0.0, 0.0) if seed == 1 else (40.0, 25.0)))
+    late = DayPlan(visits=30, minutes=90, fixed=((23.75, 60, USE),), gaps=((12.0, 15.0),))
+    tl, sessions = generate([typical, late, DayPlan(visits=10, minutes=30)], 4)
+    scenarios.append(_scenario("generated-midnight-session-and-gap", tl, sessions))
+
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "unit": "ms", "scenarios": scenarios}, fh, separators=(",", ":"))
+    print(f"Wrote {len(scenarios)} scenarios to {path} ({os.path.getsize(path) // 1024} KB)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="run the regression checks only")
+    parser.add_argument("--export-fixtures", metavar="PATH", help="run the checks, then write the TypeScript parity fixtures")
     args = parser.parse_args()
     if not run_checks():
         sys.exit(1)
+    if args.export_fixtures:
+        export_fixtures(args.export_fixtures)
+        return
     if args.check:
         return
     print()

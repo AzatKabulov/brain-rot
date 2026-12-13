@@ -47,3 +47,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# CanvasKit copy for the web design preview (npx setup-skia-web)
+public/canvaskit.wasm
