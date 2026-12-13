@@ -1,77 +1,143 @@
-# Brainrot (working name)
+# Brainrot
 
-A playful brain companion that makes your phone habits visible and helps you change them.
+A playful mobile companion app that makes your phone scrolling habits visible and helps you build healthier routines—**without blocking apps, setting strict timers, or shaming you**.
 
-- **Tracking:** the Android app tracks time and openings in the apps you choose.
-- **The brain:** it gets foggy as you scroll and recovers when you take breaks or focus.
-- **Ideas:** short cards show what else that time could have been, and an AI-written seven-day plan suggests practical alternatives.
-- **iPhone:** shows the same brain from synced Android data.
+Your little brain buddy reacts in real time to the apps you pick on Android: it gets foggy when you scroll for long stretches and clears up when you take breaks or run focus sessions. An optional account syncs your brain and stats to an iPhone, while an optional AI coach can build a personalized 7-day plan of real-world swaps.
 
-> The brain reflects tracked phone habits. It is not a measure of brain health.
+> **Note:** The brain reflects your tracked phone habits as a game—it is not a medical or brain-health measurement.
 
-**Status:** Phases 1–6 are built: the platform proof, the brain design, the engine, storage, the Android core loop, the optional account with sync and the iPhone view, insights, comparison cards, and the AI seven-day plan, and the finished look (a warm design system, cosmetics drawn on the brain, large-text and screen-reader support). It is checked on the PC (including against the real Supabase migrations) and on an Android emulator. Not yet checked: real phones and their screen readers, the iPhone, your sign-off on the look ([checklist](docs/evidence/phase6-visual-review.md)), a live Supabase project (you create it; see [supabase/README.md](supabase/README.md)), and a real Groq model (you bring a free key and choose the model with `npm run eval:plan`). See [PLAN.md](PLAN.md).
+---
 
-## Documents
+## Screenshots
 
-| Document | What it answers |
-|---|---|
-| [PLAN.md](PLAN.md) | How it will be built: phases, tasks, acceptance criteria, risks, status |
-| [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) | What the app does: features, rules, screens, version 1 acceptance criteria |
-| [docs/CONDITION_MODEL.md](docs/CONDITION_MODEL.md) | How the brain gets worse and recovers: the single source for game rules and numbers |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Technical design: platforms, stack, modules, data model, interfaces, sync |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | What is decided, by whom, and when |
-| [docs/RESEARCH.md](docs/RESEARCH.md) | The evidence behind the design, and its limits |
-| [docs/evidence/](docs/evidence/) | Measurements from real devices, and the scripts for the checks that need your phones and accounts |
-| [supabase/README.md](supabase/README.md) | Setting up the optional account (free Supabase project) and the AI plan (free Groq key) |
-| [AGENTS.md](AGENTS.md) | Rules for AI coding agents working in this repository |
-| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | The fonts the app bundles, and their licenses |
+### Core Experience & Brain States
 
-## Development
+| Onboarding | Thriving Brain | Exhausted Brain | Cosmetics & Outfits |
+| :---: | :---: | :---: | :---: |
+| ![Welcome screen](docs/screenshots/setup-welcome.png) | ![Thriving brain on Home](docs/screenshots/home-thriving.png) | ![Exhausted brain on Home](docs/screenshots/home-exhausted.png) | ![Brain wearing cosmetics](docs/screenshots/home-outfit.png) |
+| Meet your brain during setup | Wide awake after breaks/focus | Gets foggy after heavy scrolling | Unlock colors, hats & rooms |
 
-**Requirements:**
+### Focus, Shop, AI 7-Day Plan & iPhone Sync
 
-- Node 24
-- Python 3.10+ (for the simulator)
-- For Android builds:
-  - JDK 17 or newer (`JAVA_HOME`)
-  - The Android SDK (`ANDROID_HOME`)
-  - An Android phone with USB debugging
-- For the iPhone: Expo Go from the App Store, supporting **Expo SDK 57**
+| Focus Timer | Cosmetics Shop | 7-Day AI Plan | iPhone Companion View |
+| :---: | :---: | :---: | :---: |
+| ![Focus session running](docs/screenshots/home-focus.png) | ![Cosmetics shop](docs/screenshots/shop-crown.png) | ![7-day AI plan setup](docs/screenshots/plan-ready.png) | ![iPhone synced view](docs/screenshots/home-iphone.png) |
+| Gentle nudges, nothing blocked | Spend coins earned from focus | Optional Groq AI swap suggestions | View your Android brain on iOS |
+
+### Brain Condition & Cosmetics Preview
+
+![Brain states with cosmetics](docs/screenshots/cosmetics-states.png)
+
+---
+
+## How It Works
+
+1. **Pick the apps you want to watch (Android):** A native Android usage module (`modules/brainrot-usage/`) tracks time spent, visits, and 60-second openings only for the apps you choose.
+2. **A two-layer brain condition:** Scrolling drains your short-term clarity and builds fatigue; taking breaks away from tracked apps or completing focus sessions helps it recover (see [CONDITION_MODEL.md](docs/CONDITION_MODEL.md)).
+3. **Focus sessions & gentle nudges:** Start Pomodoro or custom focus timers to recover faster and earn coins. Tracked apps stay usable—if you open one, you only get a gentle nudge.
+4. **"What else could this time be?" cards:** Turns your daily scrolling minutes into relatable real-world comparisons (like distance you could walk or pages you could read).
+5. **Optional 7-day AI plan:** After 7 days of usage data, you can preview the exact summary sent and optionally let Groq generate a week of small, practical activity swaps.
+6. **Coins & cosmetics shop:** Earn coins from focus sessions and customize your brain's color, hat, and room.
+7. **Optional two-phone sync (Android → iPhone):** Sign in with an optional Supabase account to view your Android brain, stats, and shop on an iPhone via Expo Go.
+
+---
+
+## Tech Stack
+
+- **App:** React Native, Expo (SDK 57), Expo Router, TypeScript
+- **Graphics & Animation:** `@shopify/react-native-skia` (`src/ui/brain/`)
+- **Android Native Tracking:** Kotlin Expo Module using Android UsageStats / Foreground Service (`modules/brainrot-usage/`)
+- **Local Storage:** SQLite (`src/data/`)
+- **Backend & Sync (Optional):** Supabase (Auth, Postgres migrations, Edge Functions) + Groq API for AI 7-day plans (`supabase/`)
+- **Simulation & Tests:** Python condition simulator (`design/condition_sim.py`), Jest / Node tests (`tests/`, `src/**/__tests__/`)
+
+---
+
+## Project Structure
+
+```text
+├── src/
+│   ├── app/          # Expo Router screens and dev preview routes (/dev/brain, /dev/plan)
+│   ├── domain/       # Pure logic: brain condition engine, usage, focus, insights, coaching, rewards
+│   ├── features/     # Feature UI & bottom sheets (Home, Focus, Shop, Insights, Plan, Setup)
+│   ├── ui/           # Design system, theme, kit components, and Skia brain renderer
+│   ├── data/         # Local SQLite database, migrations, and repositories
+│   ├── services/     # App services tying domain logic, storage, and sync together
+│   ├── sync/         # Chunked Supabase sync engine
+│   └── platform/     # Android/iOS/web platform bridges (haptics, permissions, background)
+├── modules/
+│   └── brainrot-usage/   # Custom native Android usage-tracking Expo module (Kotlin)
+├── supabase/         # Database migrations, Edge Functions (generate-plan, delete-account), config
+├── design/           # Python condition simulator & brain visual sketches
+├── docs/             # Product spec, architecture, condition rules, decisions, evidence & screenshots
+├── tests/            # Integration tests for sync, AI plans, and fixtures
+└── tools/            # Preview, bundle-check, link-check, and AI plan evaluation scripts
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Node.js 24**
+- **Python 3.10+** (for `design/condition_sim.py`)
+- **For Android builds:** JDK 17+ (`JAVA_HOME`), Android SDK (`ANDROID_HOME`), and an Android phone or emulator with USB debugging
+- **For iPhone preview:** Expo Go (supporting **Expo SDK 57**)
+
+### Install & Run Checks
 
 ```bash
 npm install
-npm run check          # typecheck, lint, unit tests, server tests, brain-model simulator checks
-npm run test:server    # only the Supabase migrations, two-phone sync, and plan-function tests (no project, key, or Docker needed)
+npm run check          # Typecheck, lint, unit tests, server tests, and simulator checks
+npm run test:server    # Supabase migration, two-phone sync, and plan-function tests
 ```
 
-**Android phone** (development build with the native usage module):
+### Run on Android (Development Build)
+
+> The `android/` folder is generated by `expo prebuild` and is not committed to Git. Native code lives in `modules/brainrot-usage/`.
 
 ```bash
-npm run android        # first time and after native changes: builds and installs the app
-npm start              # day to day: dev server for the installed build
+npm run android        # First time & after native changes: builds and installs the app
+npm start              # Day-to-day dev server for the installed build
 ```
 
-**iPhone** (Expo Go; no tracking, so usage screens say so):
+### Run on iPhone (Expo Go)
 
 ```bash
-npm run start:go       # scan the QR code with the iPhone camera
+npm run start:go       # Scan the QR code with your iPhone camera
 ```
 
-**Brain design and model tools:**
+### Web Design & Simulator Tools
 
 ```bash
-npm run brain:preview                  # writes design/brain-design.html (open in a browser)
-npm run web:setup && npm run web       # live Skia preview in a browser: open /dev/brain, and /dev/plan for the plan page (sample data)
-python design/condition_sim.py         # 30 checks, then the tables in docs/CONDITION_MODEL.md §8
-python design/condition_sim.py --export-fixtures tests/fixtures/condition/engine-parity.json   # regenerate the parity fixtures
+npm run brain:preview                  # Generates design/brain-design.html
+npm run web:setup && npm run web       # Live Skia preview in browser (/dev/brain, /dev/plan)
+python design/condition_sim.py         # Runs 30 simulator checks and prints condition tables
 ```
 
-The web build is a design-review surface only; the product runs on Android and the iPhone. Tune the brain's look in `src/ui/brain/palette.ts`, `expression.ts`, and `posture.ts`.
+*(If an Android Gradle build runs low on memory on Windows, run `./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=2` inside `android/`.)*
 
-The `android/` folder is generated by `expo prebuild` and is not committed. Native code lives in `modules/brainrot-usage/`.
+---
 
-**If an Android build fails with "The paging file is too small" or "insufficient memory for the Java Runtime":**
+## Project Status
 
-- Build one architecture with fewer workers. `npm run android` already targets only the connected phone's architecture.
-- For a manual build, run `./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --max-workers=2` inside `android/`.
-- Closing other Java-heavy tools (such as the VS Code Java extension) also helps.
+- **Phases 1–6 are built** and verified on PC (including against real Supabase Postgres migrations) and on an Android emulator.
+- **Pending real-device / live-service checks:** testing on physical Android & iPhone devices, visual sign-off ([checklist](docs/evidence/phase6-visual-review.md)), connecting your live Supabase project ([supabase/README.md](supabase/README.md)), and setting your Groq API key (`npm run eval:plan`). See [PLAN.md](PLAN.md) for details.
+
+---
+
+## Documentation
+
+| Document | Description |
+|---|---|
+| [PLAN.md](PLAN.md) | Implementation phases, tasks, acceptance criteria, and current status |
+| [docs/PRODUCT_SPEC.md](docs/PRODUCT_SPEC.md) | App features, rules, screens, and v1 acceptance criteria |
+| [docs/CONDITION_MODEL.md](docs/CONDITION_MODEL.md) | Exact math and rules for how the brain tires and recovers |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Stack, modules, SQLite schema, interfaces, and sync architecture |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Architecture and product decisions log |
+| [docs/RESEARCH.md](docs/RESEARCH.md) | Research background behind the design and its limitations |
+| [docs/evidence/](docs/evidence/) | Device measurements and verification scripts |
+| [supabase/README.md](supabase/README.md) | Guide to setting up Supabase sync and the Groq AI plan |
+| [AGENTS.md](AGENTS.md) | Guidelines for AI coding agents working in this repo |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Bundled fonts and licenses |
