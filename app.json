@@ -2,16 +2,18 @@
   "expo": {
     "name": "Brainrot",
     "slug": "brainrot",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "brainrot",
     "userInterfaceStyle": "light",
     "ios": {
+      "buildNumber": "1",
       "icon": "./assets/expo.icon"
     },
     "android": {
       "package": "dev.brainrot.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#FFF1F6",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

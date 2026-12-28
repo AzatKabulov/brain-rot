@@ -1,12 +1,13 @@
 {
   "name": "brainrot",
   "main": "expo-router/entry",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "start": "expo start",
     "start:go": "expo start --go",
     "android": "expo run:android",
+    "build:android:release": "node tools/build-android-release.mjs",
     "web": "expo start --web",
     "web:setup": "node tools/setup-web.mjs",
     "typecheck": "tsc --noEmit",
@@ -19,9 +20,10 @@
     "check:links": "tsx tools/check-links.ts",
     "eval:plan": "tsx tools/eval-plan.ts",
     "check:bundle": "tsx tools/check-bundle.ts",
+    "check:release": "tsx tools/check-release.ts",
     "sim:check": "python design/condition_sim.py --check",
     "brain:preview": "tsx tools/brain-preview.ts",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run check:shared && npm run test:server && npm run sim:check"
+    "check": "npm run typecheck && npm run lint && npm run test && npm run check:shared && npm run check:release && npm run test:server && npm run sim:check"
   },
   "jest": {
     "preset": "jest-expo",

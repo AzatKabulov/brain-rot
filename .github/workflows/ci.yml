@@ -20,4 +20,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test -- --ci
+      - run: npm run check:shared
+      - run: npm run check:release
+      - run: npm run test:server
       - run: python design/condition_sim.py --check
+      - name: Export Android bundle and scan for leaked secrets
+        run: |
+          npx expo export --platform android --output-dir dist-ci
+          npm run check:bundle -- dist-ci
+          rm -rf dist-ci
