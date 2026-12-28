@@ -43,6 +43,8 @@ export type BuiltEngine = {
   projectedMs: number;
   /** True when synced data had a hole or an overlap that had to be bridged conservatively with a gap. */
   repaired: boolean;
+  /** True once at least one non-gap observation or settled snapshot exists for this device. */
+  hasObserved: boolean;
 };
 
 /**
@@ -128,6 +130,7 @@ export async function buildEngine(
     rangeEnd,
     projectedMs: sumProjected(tail),
     repaired,
+    hasObserved: snapshot !== null || intervals.some((i) => i.kind !== 'gap'),
   };
 }
 
@@ -143,6 +146,8 @@ export type BrainReading = {
   coveredUntil: number | null;
   /** True when the reading includes projected recovery that real observations have not confirmed yet. */
   projected: boolean;
+  /** True once at least one non-gap observation or settled snapshot exists. */
+  hasObserved: boolean;
   intervals: ObservationInterval[];
 };
 
@@ -163,6 +168,7 @@ export async function readBrain(
       asOf: now,
       coveredUntil: null,
       projected: false,
+      hasObserved: false,
       intervals: [],
     };
   }
@@ -177,6 +183,7 @@ export async function readBrain(
     asOf,
     coveredUntil: built.coverageEnd,
     projected: built.projectedMs > 0 && asOf > built.coverageEnd,
+    hasObserved: built.hasObserved,
     intervals: built.intervals,
   };
 }

@@ -120,6 +120,19 @@ export const HOME_VARIANTS: HomeVariant[] = [
   },
   { id: 'stale', label: 'Stale', build: (now) => homeSample(now, 60, 50, { brain: 'stale', coveredUntil: now - 5 * 60 * MIN }) },
   {
+    id: 'gathering',
+    label: 'Gathering',
+    build: (now) =>
+      homeSample(now, 0, 0, {
+        brain: 'gathering',
+        coveredUntil: now,
+        trackingSince: now,
+        why: 'Just started watching your tracked apps. Use your phone normally and your brain will react once data arrives.',
+        today: [],
+        yesterday: [],
+      }),
+  },
+  {
     id: 'iphone',
     label: 'iPhone, no Android',
     build: (now) =>

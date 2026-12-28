@@ -34,7 +34,9 @@ export function freshnessLine(home: HomeData): string {
 
 /** The brain's state in words, so the picture is never the only signal. */
 export function stateTitle(home: HomeData): string {
-  return home.brain === 'paused' ? 'Paused' : STATE_LABELS[home.state];
+  if (home.brain === 'paused') return 'Paused';
+  if (home.brain === 'gathering') return 'Gathering data';
+  return STATE_LABELS[home.state];
 }
 
 export type HomeActions = {
@@ -104,7 +106,9 @@ export function HomeContent({
           style={{ alignItems: 'center', gap: 4, minHeight: 48 }}>
           <Row gap={10} style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
             <Title>{stateTitle(home)}</Title>
-            {home.brain === 'paused' ? null : <Pill label={`${Math.round(home.condition)} / 100`} tone="dim" />}
+            {home.brain === 'paused' || home.brain === 'gathering' ? null : (
+              <Pill label={`${Math.round(home.condition)} / 100`} tone="dim" />
+            )}
             {home.projected ? <Pill label="Projected" tone="accent" /> : null}
           </Row>
           <Body dim style={{ textAlign: 'center' }}>

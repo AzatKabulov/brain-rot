@@ -49,6 +49,7 @@ describe.each(HOME_VARIANTS.map((v) => [v.label, v.id]))('Home, %s', (_label, id
     expect(image.props.accessibilityLabel).toMatch(/^Your brain is /);
     if (home.brain === 'paused') expect(image.props.accessibilityLabel).toMatch(/paused/i);
     if (home.brain === 'stale') expect(image.props.accessibilityLabel).toMatch(/out of date/i);
+    if (home.brain === 'gathering') expect(image.props.accessibilityLabel).toMatch(/gathering/i);
   });
 
   test('has a heading to jump to, and the first thing is the brain’s name', async () => {
@@ -92,6 +93,12 @@ describe('Home states never rely on color alone', () => {
     expect(screen.getAllByText(/Out of date/).length).toBeGreaterThan(0);
   });
 
+  test('a gathering brain says it is gathering data and hides the numeric score', async () => {
+    await show('gathering');
+    expect(screen.getByText('Gathering data')).toBeTruthy();
+    expect(screen.queryByText(/\/ 100/)).toBeNull();
+  });
+
   test('a brain wearing things says what it wears, to a screen reader', async () => {
     await show('outfit');
     expect(screen.getByRole('image').props.accessibilityLabel).toMatch(/party hat.*mint.*garden/);
@@ -110,8 +117,10 @@ describe('moments are announced politely', () => {
     expect(screen.getByLabelText(/Break counted/).props.accessibilityLiveRegion).toBe('polite');
   });
 
-  test('a paused or stale brain announces nothing', async () => {
+  test('a paused, stale, or gathering brain announces nothing', async () => {
     await show('paused');
+    expect(screen.queryByLabelText(/Break counted|Focus counting/)).toBeNull();
+    await show('gathering');
     expect(screen.queryByLabelText(/Break counted|Focus counting/)).toBeNull();
   });
 });

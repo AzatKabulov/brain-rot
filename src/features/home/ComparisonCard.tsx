@@ -1,12 +1,53 @@
 import { useState } from 'react';
-import { Linking } from 'react-native';
+import { Linking, View } from 'react-native';
 
-import { LINKS_VERIFIED_ON } from '../../domain/alternatives/catalog';
+import { LINKS_VERIFIED_ON, type ActivityKind } from '../../domain/alternatives/catalog';
 import { selectCard } from '../../domain/alternatives/select';
 import { pickCardSource } from '../../domain/insights/cardSource';
 import type { HomeData } from '../../services/home';
 import { Body, Button, Card, Eyebrow, Heading, Icon, Row, Sheet, Small } from '../../ui/kit';
-import { color } from '../../ui/theme';
+import { color, radius, type IconName } from '../../ui/theme';
+
+const ACTIVITY_ART: Record<ActivityKind, { icon: IconName; bg: string; tint: string; dot: string }> = {
+  reading: { icon: 'book', bg: color.accentSoft, tint: color.accentStrong, dot: color.sun },
+  learning: { icon: 'spark', bg: color.warnSoft, tint: color.warn, dot: color.sky },
+  music: { icon: 'music', bg: color.accentSoft, tint: color.accentStrong, dot: color.lavender },
+  coding: { icon: 'code', bg: color.goodSoft, tint: color.good, dot: color.mint },
+  walk: { icon: 'walk', bg: color.goodSoft, tint: color.good, dot: color.sun },
+  rest: { icon: 'moon', bg: color.track, tint: color.ink, dot: color.lavender },
+};
+
+/** Simple playful emblem for the activity's kind; purely decorative, hidden from screen readers. */
+function ActivityIllustration({ kind }: { kind: ActivityKind }) {
+  const art = ACTIVITY_ART[kind];
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{
+        width: 52,
+        height: 52,
+        borderRadius: radius.lg,
+        backgroundColor: art.bg,
+        alignItems: 'center',
+        justifyContent: 'center',
+        position: 'relative',
+      }}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 7,
+          right: 7,
+          width: 10,
+          height: 10,
+          borderRadius: radius.pill,
+          backgroundColor: art.dot,
+        }}
+      />
+      <Icon name={art.icon} size={28} tint={art.tint} />
+    </View>
+  );
+}
 
 /**
  * "What else could that time have been?" One playful card from real, well-observed time (PRODUCT_SPEC §5.8). No
@@ -17,7 +58,7 @@ export function ComparisonCard({ home, labels }: { home: HomeData; labels: Reado
   const [info, setInfo] = useState(false);
 
   const source =
-    home.brain === 'paused'
+    home.brain === 'paused' || home.brain === 'gathering'
       ? null
       : pickCardSource({
           todayRows: home.today,
@@ -37,14 +78,16 @@ export function ComparisonCard({ home, labels }: { home: HomeData; labels: Reado
   return (
     <>
       <Card tone="tint">
-        <Row gap={8}>
-          <Icon name="spark" size={20} tint={color.accentStrong} />
-          <Eyebrow>
-            {card.header}
-            {card.partial ? ' · today so far' : ' · yesterday'}
-          </Eyebrow>
+        <Row gap={12} style={{ alignItems: 'center' }}>
+          <ActivityIllustration kind={card.activity.kind} />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Eyebrow>
+              {card.header}
+              {card.partial ? ' · today so far' : ' · yesterday'}
+            </Eyebrow>
+            <Body accessibilityLiveRegion="polite">{card.body}</Body>
+          </View>
         </Row>
-        <Body accessibilityLiveRegion="polite">{card.body}</Body>
         {card.resource ? (
           <Button label={`Open ${card.resource.label}`} tone="secondary" icon="book" onPress={open} />
         ) : null}

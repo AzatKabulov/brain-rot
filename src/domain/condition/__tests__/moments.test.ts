@@ -80,7 +80,7 @@ describe('a break outside focus', () => {
 });
 
 describe('never claims recovery from time that was not observed', () => {
-  test.each(['paused', 'stale'] as const)('a %s brain has no moments, in a session or out of one', (brain) => {
+  test.each(['paused', 'stale', 'gathering'] as const)('a %s brain has no moments, in a session or out of one', (brain) => {
     expect(deriveMoment(at(5, { brain, session: session() }))).toBeNull();
     expect(deriveMoment(at(26, { brain, session: session() }))).toBeNull();
     expect(deriveMoment(at(0, { brain, awayMin: 30, breakCounted: true }))).toBeNull();

@@ -58,12 +58,17 @@ test('setup saves the name, tracks the chosen apps from now, and starts observin
   expect(await currentTracked(app.deps.db)).toEqual([INSTAGRAM, TIKTOK].sort());
   expect(await getCursor(app.deps.db, app.deps.deviceId)).toMatchObject({ queriedUntil: T0 });
 
+  // Before any real observation arrives, Home shows the honest gathering-data state rather than pretending 100/100.
+  const initial = await loadHome(app.deps);
+  expect(initial).toMatchObject({ tracking: 'active', brain: 'gathering' });
+  expect(initial.why).toMatch(/started watching/i);
+
   // Observation then proceeds; the very first moments are unknown until the phone reports in.
   app.source.add(...unlock(T0 + MIN), ...openApp(T0 + 5 * MIN, TIKTOK), ...leaveApp(T0 + 8 * MIN, TIKTOK));
   app.clock.now = T0 + 30 * MIN;
   await ingest(app.deps);
   const home = await loadHome(app.deps);
-  expect(home).toMatchObject({ tracking: 'active', trackingSince: T0, state: 'thriving' });
+  expect(home).toMatchObject({ tracking: 'active', brain: 'live', trackingSince: T0, state: 'thriving' });
   expect(todayTotals(home.today)).toMatchObject({ activeMs: 3 * MIN, visits: 1, openings: 1 });
   expect(home.fog).toBeLessThan(5);
   app.close();
@@ -213,7 +218,7 @@ describe('with an observing phone', () => {
     h.clock.now = T0 + 2 * HOUR;
     await clearHistory(h.deps);
     const home = await loadHome(h.deps);
-    expect(home).toMatchObject({ condition: 100, balance: 30, owned: ['hat-party'], trackingSince: T0 + 2 * HOUR });
+    expect(home).toMatchObject({ brain: 'gathering', condition: 100, balance: 30, owned: ['hat-party'], trackingSince: T0 + 2 * HOUR });
     expect(h.monitor.stops).toBeGreaterThan(0);
     expect(await loadIntervals(h.db, h.deviceId)).toEqual([]);
   });

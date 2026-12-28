@@ -29,8 +29,8 @@ export type Moment = {
 };
 
 export type MomentInput = {
-  /** `live` data only: a paused or stale brain has no moments. */
-  brain: 'live' | 'paused' | 'stale';
+  /** `live` data only: a paused, stale, or gathering brain has no moments. */
+  brain: 'live' | 'paused' | 'stale' | 'gathering';
   now: number;
   session: FocusSessionRecord | null;
   /** Minutes since tracked use last ended (null if none lately), and whether that has lasted long enough to count. */

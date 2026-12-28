@@ -28,6 +28,7 @@ export function RootStack() {
         <Stack.Screen name="dev/brain" options={{ title: 'Brain design' }} />
         <Stack.Screen name="dev/plan" options={{ title: 'Plan design (sample data)' }} />
         <Stack.Screen name="dev/home" options={{ title: 'Home design (sample data)' }} />
+        <Stack.Screen name="dev/logs" options={{ title: 'Local logs' }} />
       </Stack>
     </>
   );

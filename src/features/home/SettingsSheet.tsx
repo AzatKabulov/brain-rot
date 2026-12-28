@@ -250,6 +250,14 @@ export function SettingsSheet({
               router.push('/dev/home');
             }}
           />
+          <Button
+            label="Local logs"
+            tone="ghost"
+            onPress={() => {
+              onClose();
+              router.push('/dev/logs');
+            }}
+          />
         </Row>
       </Card>
     </Sheet>

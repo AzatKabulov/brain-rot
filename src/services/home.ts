@@ -36,8 +36,8 @@ export type Source =
   /** This phone cannot observe, and no phone that can is linked. */
   | { kind: 'none' };
 
-/** How the brain should look: `live`, `paused` (no usable source), or `stale` (the source stopped reporting). */
-export type BrainView = 'live' | 'paused' | 'stale';
+/** How the brain should look: `live`, `paused` (no usable source), `stale` (the source stopped reporting), or `gathering` (tracking is on, waiting for the first observations). */
+export type BrainView = 'live' | 'paused' | 'stale' | 'gathering';
 
 export type FocusHistoryItem = { session: FocusSessionRecord; coins: number; deviceName: string; thisDevice: boolean };
 
@@ -100,7 +100,14 @@ export async function loadHome(deps: Deps): Promise<HomeData> {
       ? { kind: 'remote', name: usage.name }
       : { kind: 'local' };
   const stale = reading.coveredUntil !== null && now - reading.coveredUntil > STALE_AFTER_MS;
-  const brain: BrainView = sourceInfo.kind === 'none' || tracking === 'limited' ? 'paused' : stale ? 'stale' : 'live';
+  const brain: BrainView =
+    sourceInfo.kind === 'none' || tracking === 'limited'
+      ? 'paused'
+      : stale
+        ? 'stale'
+        : !reading.hasObserved
+          ? 'gathering'
+          : 'live';
 
   const facts = whyFacts(reading.intervals, now, session !== null && now < lastPlannedEnd(session));
   let why: string;
@@ -110,6 +117,11 @@ export async function loadHome(deps: Deps): Promise<HomeData> {
       : 'This phone cannot see other apps, so there is nothing to track here.';
   } else if (tracking === 'limited') {
     why = 'Usage access is off, so your brain is paused. Turn it on in settings.';
+  } else if (brain === 'gathering') {
+    why =
+      sourceInfo.kind === 'remote'
+        ? 'Waiting for the first observations from your Android phone.'
+        : 'Just started watching your tracked apps. Use your phone normally and your brain will react once data arrives.';
   } else {
     why = whyLine(reading.state, facts);
   }
