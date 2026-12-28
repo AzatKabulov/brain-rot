@@ -1,6 +1,6 @@
 # Phase 7 evidence: release hardening, two-week check, demo script, and résumé copy
 
-Status: **code, release signing pipeline, CI hardening, and automated regression suite complete (571 Jest tests, 158 server/tool tests, 30 simulator checks = 759 checks).** Physical-device measurements (two-week run, battery drain, signed APK install/upgrade, and demo recording) await your Android phone, iPhone, and signing keystore.
+Status: **code, release signing pipeline, CI hardening, and automated regression suite complete (582 Jest tests, 158 server/tool tests, 30 simulator checks = 770 checks; 21/21 `expo-doctor`).** Physical-device measurements (two-week run, battery drain, signed APK install/upgrade, and demo recording) await your Android phone, iPhone, and signing keystore.
 
 ---
 
@@ -105,7 +105,7 @@ Every number below comes directly from the repository's tests, build checks, or 
   - Designed and parity-tested a deterministic **two-layer condition engine** (short-term fog + multi-day build-up) verified within `1e-9` against a Python reference simulator across **30 regression checks** and property-based tests (`fast-check`).
   - Built an interactive **Skia + Reanimated** character renderer with continuous face/body expression mapping, drawn cosmetics, and static-layer bitmap caching—cutting over-budget frames on an Android 16 emulator from **43% (214 missed vsyncs / 20 s) to 0.17% (60 fps, 0 missed)**.
   - Implemented **trigger-fed SQLite outbox sync** with pre-migration backup/restore and **Supabase Postgres row-level security** (tested against real Postgres via PGlite across **158 server/sync tests**), syncing Android usage to an Expo Go iPhone companion with idempotent coin grants and offline deletion wipes.
-  - Built a schema-validated **AI 7-day plan** pipeline (Supabase Edge Function + Groq strict JSON output + dual server/client `zod` & policy verification) with zero client-side secrets enforced by automated bundle scanning in GitHub Actions (**759 total automated checks**).
+  - Built a schema-validated **AI 7-day plan** pipeline (Supabase Edge Function + Groq strict JSON output + dual server/client `zod` & policy verification) with zero client-side secrets enforced by automated bundle scanning in GitHub Actions (**770 total automated checks**).
 
 ---
 

@@ -67,10 +67,13 @@ if (process.env.BRAINROT_SKIP_PREBUILD !== '1') {
 }
 
 const androidDir = resolve(ROOT, 'android');
+const initScript = resolve(ROOT, 'tools/android-release-signing.init.gradle');
 const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
 const arch = process.env.BRAINROT_ANDROID_ARCH;
 const gradleArgs = [
   'assembleRelease',
+  '--init-script',
+  initScript,
   `-Pandroid.injected.signing.store.file=${storeFile}`,
   `-Pandroid.injected.signing.store.password=${process.env.BRAINROT_UPLOAD_STORE_PASSWORD}`,
   `-Pandroid.injected.signing.key.alias=${process.env.BRAINROT_UPLOAD_KEY_ALIAS}`,

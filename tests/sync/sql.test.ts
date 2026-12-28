@@ -362,6 +362,7 @@ describe('observation tables', () => {
     const user = await server.addUser('pull@example.com');
     const conn = server.as(user);
     for (let i = 0; i < 6; i++) {
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, 2));
       await upsert(
         conn,
         'usage_interval',

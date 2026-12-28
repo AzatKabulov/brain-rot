@@ -1,0 +1,17 @@
+// Applied only by `tools/build-android-release.mjs` via `--init-script`.
+// Overrides Expo's generated `signingConfig signingConfigs.debug` on the `release` build type using
+// the external keystore properties passed on the Gradle command line, without editing generated `android/` files.
+allprojects { proj ->
+  proj.plugins.withId('com.android.application') {
+    proj.androidComponents.finalizeDsl { ext ->
+      def storePath = proj.findProperty('android.injected.signing.store.file')
+      if (!storePath) return
+      def releaseConfig = ext.signingConfigs.findByName('release') ?: ext.signingConfigs.create('release')
+      releaseConfig.storeFile = proj.file(storePath)
+      releaseConfig.storePassword = proj.findProperty('android.injected.signing.store.password')
+      releaseConfig.keyAlias = proj.findProperty('android.injected.signing.key.alias')
+      releaseConfig.keyPassword = proj.findProperty('android.injected.signing.key.password')
+      ext.buildTypes.getByName('release').signingConfig = releaseConfig
+    }
+  }
+}

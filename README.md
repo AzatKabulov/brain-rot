@@ -122,7 +122,7 @@ flowchart LR
 
 ```bash
 npm ci
-npm run check          # Typecheck, lint, 571 Jest tests, shared copies, release checks, 158 server/tool tests, 30 simulator checks
+npm run check          # Typecheck, lint, 582 Jest tests, shared copies, release checks, 158 server/tool tests, 30 simulator checks
 npm run test:server    # Supabase migrations (PGlite), RLS, two-phone sync, Edge Functions, bundle & release checks
 ```
 
@@ -176,9 +176,9 @@ python design/condition_sim.py         # Runs 30 simulator checks and prints con
 ## Verified Measurements & Project Status
 
 - **All code for Phases 1–7 is built and hardened (`v1.0.0`):**
-  - **759 automated checks passing** in CI (`571` Jest app tests across 36 suites, `158` real-Postgres PGlite / Edge Function / tooling tests across 37 suites, and `30` Python condition simulator checks) plus automated Android bundle secret scanning (`npm run check:bundle`).
+  - **770 automated checks passing** in CI (`582` Jest app tests across 40 suites, `158` real-Postgres PGlite / Edge Function / tooling tests across 37 suites, and `30` Python condition simulator checks), `21/21` `expo-doctor` checks, `12/12` verified catalog links, and automated bundle secret scanning (`npm run check:bundle`) across Android and iOS exports.
   - **Emulator animation profiling (Pixel 6 profile, Android 16):** static-layer Skia bitmap caching reduced over-budget frames while idling on Home from **43% (214 missed vsyncs / 20 s)** down to **0.17% (60 fps, 0 missed)**; reduced-motion mode draws **0 frames / 15 s**.
-  - **Accessibility enforced by tests:** WCAG AA contrast (`4.5:1` text / `3:1` graphics), `44 pt` minimum touch targets, non-color state channels, and large-text layout adaptation up to `200%`.
+  - **Accessibility enforced by tests:** every screen and sheet audited with `auditControls()` for WCAG AA contrast (`4.5:1` text / `3:1` graphics), `44 pt` minimum touch targets, non-color state channels, and large-text layout adaptation up to `200%`.
 - **Known limits & pending physical-device sign-off:**
   - iPhone cannot track apps natively in Expo Go; it acts as a synced companion showing clearly labeled Android data.
   - Real-device measurements (physical Android/iPhone signals, two-week usage & battery log, visual sign-off, live Supabase project, Groq model evaluation, and demo video recording) require your personal phones and free accounts. Follow the checklists in [docs/evidence/](docs/evidence/)—starting with [phase7-release-checklist.md](docs/evidence/phase7-release-checklist.md) and [supabase/README.md](supabase/README.md).
