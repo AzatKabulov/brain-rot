@@ -143,7 +143,7 @@ The brain's condition is a game mechanic based on supported phone observations. 
   - A card needs observed time: today so far when at least 15 minutes were watched and 80% of them covered, otherwise yesterday if it was observed in full. It talks about the top app if that has 10 minutes, otherwise the whole tracked group at 15. No observed time, no card.
   - 24 activities in six kinds; the same card shows all day (a repeatable rotation by date and app), and "Show another" steps to the next. Only named lessons and sites have a link (checked on 12 October 2026 with `npm run check:links`); a walk or a stretch has none.
   - "How is this estimated?" shows the arithmetic for that kind of activity (for example reading about 0.9 pages a minute).
-  - The illustration is a Phase 6 item.
+  - Each card includes a themed, decorative activity-kind illustration built from the design tokens and icon set (DECISIONS E68).
 
 ### 5.9 AI seven-day plan
 

@@ -69,14 +69,14 @@ flowchart LR
 | Validation | zod | One schema for plan facts and outputs on the device and the server |
 | Tests | Jest (`jest-expo`) + fast-check; `@testing-library/react-native` renders the real screens for the accessibility tests; Node SQLite for repository tests. Node's test runner with PGlite (Postgres in WebAssembly) for the Supabase migration and two-phone sync | Property tests for the engine; no device and no Docker needed. PGlite needs a Node flag that Jest does not set, so those tests run under `node --test` (`npm run test:server`) |
 | Reference model | `design/condition_sim.py` | Executable spec and parity oracle for the TypeScript engine |
-| CI | GitHub Actions | Free; runs type checks, lint, tests, and simulator checks |
+| CI | GitHub Actions | Free; runs type checks, lint, Jest, `check:shared`, `check:release`, server/sync PGlite tests, simulator checks, and Android bundle secret scanning |
 
 ## 4. Code layout
 
 ```
 modules/brainrot-usage/     Local Expo module (Kotlin, Android only): usage access, events, app list, focus monitor
 src/
-  app/                      Expo Router routes: index (Home), setup, plan, dev/* (design and measurement pages)
+  app/                      Expo Router routes: index (Home), setup, plan, dev/* (measurement, log viewer, and sample-data preview pages; gated out of release builds by dev/_layout.tsx)
   domain/                   Pure TypeScript, no React Native imports
     usage/                  Raw events → intervals (incremental normalizer), visits, openings, coverage
     condition/              Curve, the two-load engine (condition-v2), "why" lines, and the moments Home calls out
@@ -86,12 +86,12 @@ src/
     insights/               Daily and weekly aggregates
     alternatives/           Comparison-card catalog, estimates, selection
     coaching/               Plan facts builder and plan schema (zod)
-  platform/                 Adapters: usage (native module door), runtime (builds the services' dependencies), permissions, haptics (lazy, degrades when the native module is absent), background job (background.android.ts real, background.ts stub)
-  data/                     Db interface, expo-sqlite and node:sqlite adapters, migrations, repositories (basics, usage, focus, rewards, sync, plans)
+  platform/                 Adapters: usage (native module door), runtime (builds the services' dependencies), env (dev-tools release gating), permissions, haptics (lazy, degrades when the native module is absent), background job (background.android.ts real, background.ts stub)
+  data/                     Db interface, expo-sqlite (with pre-migration backup/restore) and node:sqlite adapters, migrations, repositories (basics, usage, focus, rewards, sync, plans)
   services/                 Use cases on injected dependencies: ingest, condition, retention, focus, home, setup, account, sync, insights, plan
   state/                    Two zustand stores: Home data and actions (src/state/app.ts), and the plan page (src/state/plan.ts)
   sync/                     Table definitions, push, pull, one sync round; the Supabase remote, account port, and secure storage
-  lib/                      Small shared helpers (IDs)
+  lib/                      Small shared helpers (IDs, local diagnostic log filtering and JSON export formatting)
   features/                 home, setup, apps, account, insights, plan: screens and sheets (PlanView is pure; PlanScreen binds it)
   ui/                       theme (design tokens and the contrast math), fonts (loads Nunito and the icon font), kit (components built on the tokens), Brain companion (see below), format, hooks, dev kit (the measurement pages), shared stack
     brain/                  types, geometry, palette, expression, posture → scene (layered paths); cosmetics (hats, tints, rooms); Brain/BrainSkia (Skia + Reanimated), Brain.web (WithSkiaWeb), motion (worklets), svg (previews)
@@ -100,9 +100,9 @@ supabase/
   functions/                delete-account and generate-plan (handler.ts holds the tested logic; index.ts is the Deno entry); _shared (generated copies of the catalog, plan schema, and plan checks)
   templates/                The sign-in email (shows the 6-digit code)
   README.md                 One-time setup of the Supabase project
-tools/                      brain-preview.ts (writes design/brain-design.html), setup-web.mjs (copies CanvasKit for the web preview), sync-shared.ts (the function's copies), check-links.ts, check-bundle.ts (no secrets in a build), eval-plan.ts (model evaluation; the scoring is in eval/)
+tools/                      brain-preview.ts (writes design/brain-design.html), setup-web.mjs (copies CanvasKit for the web preview), sync-shared.ts (the function's copies), check-links.ts, check-bundle.ts (no secrets in a build), check-release.ts (version/signing/gitignore invariants), build-android-release.mjs (signed local APK build), eval-plan.ts (model evaluation; the scoring is in eval/)
 design/                     condition_sim.py (reference simulator), brain-design.html (generated)
-tests/                      sync/: the migration, row-level security, and two-phone sync tests (Node test runner + PGlite); plan/: the generate-plan function, the model provider, the shared copies, and the evaluation scoring; tools/: the bundle scanner; fixtures/: simulator parity fixtures
+tests/                      sync/: the migration, row-level security, two-phone sync, and Phase 7 hardening tests (Node test runner + PGlite); plan/: the generate-plan function, the model provider, the shared copies, and the evaluation scoring; tools/: bundle and release checks; fixtures/: simulator parity fixtures
 docs/                       Product, model, architecture, decisions, research, evidence/
 ```
 

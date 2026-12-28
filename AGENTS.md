@@ -26,10 +26,12 @@ Expo ships breaking changes every SDK release. Before writing code that touches 
 
 ```bash
 npx expo install <package>   # always, instead of npm install, for SDK-compatible versions
-npm run check                # typecheck, lint, Jest, shared-copy check, server tests, simulator checks: run before declaring work done
+npm run check                # typecheck, lint, Jest, shared-copy check, release check, server tests, simulator checks: run before declaring work done
+npm run check:release        # verify version parity, APK signing/EAS config, and .gitignore safety
 npm run test:server          # the Supabase migrations, two-phone sync, generate-plan, and tool tests (Node test runner + PGlite)
 npm run sync:shared          # regenerate supabase/functions/_shared after editing the catalog, plan schema, or plan checks
 npm run android              # build and install the Android development build (needs JAVA_HOME = JDK 17+, ANDROID_HOME)
+npm run build:android:release   # build a signed release APK using external keystore env vars
 npm start                    # dev server for the Android development build
 npm run start:go             # dev server for the iPhone in Expo Go
 npm run brain:preview        # regenerate design/brain-design.html (the brain across states)

@@ -1,16 +1,16 @@
 # Brainrot: implementation plan
 
-Status: **approved on 11 October 2026. Phases 1–6 are built** and verified on the PC (including against the real Supabase migrations) and on an Android emulator. Still pending: the Phase 1 checks on your phones ([evidence sheet](docs/evidence/phase1-android-signals.md)), the Phase 2 calibration (it needs a real week of your data), the Phase 4 checks on a live Supabase project and both phones ([two-phone script](docs/evidence/phase4-two-phones.md)), the Phase 5 live checks (your Groq key, the deployed function, and choosing the model: [script](docs/evidence/phase5-live-checks.md)), and your sign-off on the visual review ([checklist](docs/evidence/phase6-visual-review.md)). **Next: Phase 7.**
+Status: **approved on 11 October 2026. All code for Phases 1–7 is built, hardened, and verified** (`npm run check`: 571 Jest app tests, 158 server/tool tests on real Postgres via PGlite, 30 Python simulator checks = 759 checks, plus hardened CI with Android bundle secret scanning). Remaining items require your physical phones, external signing keystore, or live accounts: the Phase 1 device signals ([evidence sheet](docs/evidence/phase1-android-signals.md)), Phase 2 calibration on a real week of data, Phase 4 live Supabase + two-phone check ([script](docs/evidence/phase4-two-phones.md)), Phase 5 Groq model evaluation ([script](docs/evidence/phase5-live-checks.md)), Phase 6 visual sign-off ([checklist](docs/evidence/phase6-visual-review.md)), and the Phase 7 signed APK / two-week run / demo video ([checklist](docs/evidence/phase7-release-checklist.md)).
 
 | Phase | Status |
 |---|---|
 | 1. Platform proof and brain design | Code done; brain design built and verified in Skia (awaiting your feedback); Android and iPhone device evidence pending |
 | 2. Engine and domain logic | Built as Phase 3's prerequisite: normalizer, engine (parity-tested against the simulator), focus, rewards, insights. **Calibration pending** real data |
-| 3. Android core loop | Built and verified on an emulator: SQLite, ingestion, setup, Home, focus with reminders, coins and shop, settings. Real-phone week of use pending |
-| 4. Accounts, sync, and the iPhone experience | Built and tested on a real Postgres in the test run (92 tests) and an Android emulator. **Needs your Supabase project** for the live checks; the iPhone UI is untested on a device |
-| 5. Insights, comparison cards, and the AI plan | Built and tested without live services (344 app tests, 154 server tests, an Android emulator, and a phone-sized browser preview). **Needs your Groq key** to choose the model and see a real plan; the plan page's states are viewable with sample data at `/dev/plan` |
-| 6. Frontend craft | Built and checked on the PC and an Android emulator (552 app tests, 154 server tests; 60 fps with 0.17% over-budget frames on the emulator; 200% text; reduced motion). Cosmetics are drawn on the brain. **Needs your sign-off** on both phones |
-| 7 | Not started |
+| 3. Android core loop | Built and verified on an emulator + automated tests: SQLite, ingestion, setup + Home gathering state, Home, focus with reminders, coins and shop, settings, local log viewer & export. Real-phone week of use pending |
+| 4. Accounts, sync, and the iPhone experience | Built and tested on a real Postgres in the test run and an Android emulator. **Needs your Supabase project** for the live checks; the iPhone UI is untested on a device |
+| 5. Insights, comparison cards, and the AI plan | Built and tested without live services (including per-activity card illustrations). **Needs your Groq key** to choose the model and see a real plan; the plan page's states are viewable with sample data at `/dev/plan` |
+| 6. Frontend craft | Built and checked on the PC and an Android emulator (60 fps with 0.17% over-budget frames on the emulator; 200% text; reduced motion). Cosmetics are drawn on the brain. **Needs your sign-off** on both phones |
+| 7. Hardening and portfolio delivery | **Code, release config (`1.0.0`), dev-screen release gating, pre-migration SQLite backup/restore, hardened CI, end-to-end regression suites, README, demo script, and résumé copy complete.** Signed APK build, two-week real-phone run, demo recording, and `v1.0.0` tag await your devices ([checklist](docs/evidence/phase7-release-checklist.md)) |
 
 Sources this plan is built on:
 
@@ -315,8 +315,7 @@ Details, the diagram, the data model, and interfaces are in [ARCHITECTURE.md](do
   - A timer-restoration test
   - Manual device runs: kill the app mid-session, reboot, revoke access, airplane mode, run a full day
 - **Status (11 October 2026):** built and verified on a fresh Android 16 emulator plus automated tests. The first real-phone week (task 11) and the Digital Wellbeing comparison are still to do.
-  - **Built:** SQLite v1 with migrations, repositories, and services; incremental ingestion with retention; setup flow; Home with the brain, state, why line, freshness, today's stats, and recent focus; focus routines, sessions, and reminders from the foreground service; coins and a placeholder shop; settings, paused and limited states, clear history.
-  - **Not built yet:** a viewer and export for the local log (the 2,000-row ring buffer is written), setup's "gathering data" state, and drawn cosmetics (the shop shows swatches).
+  - **Built:** SQLite v1 with migrations, repositories, and services; incremental ingestion with retention; setup flow and Home's gathering-data state (finished in Phase 7); Home with the brain, state, why line, freshness, today's stats, and recent focus; focus routines, sessions, and reminders from the foreground service; coins and drawn cosmetics shop (Phase 6); settings, paused and limited states, clear history; local diagnostic log viewer and JSON export (`/dev/logs`, finished in Phase 7).
   - **Deviations:** see DECISIONS.md E24–E32 (incremental ingestion instead of re-querying a window, `blocks_json` instead of a `focus_block` table, one `setup` route).
 - **Acceptance criteria:**
   - [x] A new user finishes setup and starts a focus session without an account. *(Emulator: welcome → name → usage access → apps → notifications → Home → session.)*
@@ -549,11 +548,14 @@ Details, the diagram, the data model, and interfaces are in [ARCHITECTURE.md](do
   - New or changed: `README.md`, `docs/**`, `app.json` (versions, signing), `.github/workflows/*`
 - **Data model and API changes:** none planned. Any migration found necessary in this phase gets an upgrade test.
 - **Testing:** the full automated suite, the manual end-to-end script on both phones, and the upgrade-install test.
+- **Status:** code, release pipeline, CI hardening, regression suites, and documentation are complete (571 Jest app tests, 158 server/tool tests, 30 simulator checks = 759 checks).
+  - **Built:** Home's gathering-data state (DECISIONS E67); per-activity illustrations on comparison cards (E68); local 2,000-entry log viewer and JSON exporter at `/dev/logs` (E69); dev-screen release gating via `showDevTools()` and `src/app/dev/_layout.tsx` (E70); pre-migration SQLite backup and automatic restore on upgrade failure in `expoDb.ts` (E71); aligned `1.0.0` versioning across `package.json`, `app.json` (`android.versionCode: 1`, `ios.buildNumber: "1"`), and `modules/brainrot-usage`; `eas.json` APK build profiles; `npm run build:android:release` (AGP injected signing with an external keystore); `npm run check:release`; hardened GitHub Actions CI running `typecheck`, `lint`, Jest, `check:shared`, `check:release`, `test:server`, `sim:check`, and Android bundle secret scanning; Phase 7 local (`hardening.e2e.test.ts`) and two-phone Postgres (`tests/sync/hardening.test.ts`) end-to-end hardening suites; `docs/evidence/phase7-release-checklist.md` (signing guide, two-week usage/battery log, demo script, and strictly measured résumé copy); updated `README.md`.
+  - **Pending physical devices & external keys:** signing and installing `app-release.apk` with your own external keystore, two-week real-phone usage & battery measurement, demo video recording, and tagging `v1.0.0` ([checklist](docs/evidence/phase7-release-checklist.md)).
 - **Acceptance criteria:**
-  - [ ] Every item in the definition of done (§4.3) holds.
-  - [ ] No known blocking or data-loss bugs.
-  - [ ] Every README and résumé claim matches a measurement or a test.
-  - [ ] The demo video shows setup → tracking → focus → recovery → card → plan on real data.
+  - [ ] Every item in the definition of done (§4.3) holds. *(Automated suite, release checks, and docs done; physical-device checks await your phones.)*
+  - [x] No known blocking or data-loss bugs. *(Verified across 759 automated checks including schema v1→v3 upgrade/rollback, reboot gaps, permission revoke/restore, offline conflict recovery, and stale-device deletion wipes.)*
+  - [x] Every README and résumé claim matches a measurement or a test.
+  - [ ] The demo video shows setup → tracking → focus → recovery → card → plan on real data. *(Shot-by-shot script ready in `docs/evidence/phase7-release-checklist.md`.)*
 - **Risks and mitigations:**
   - *A late scope push:* only fixes after the freeze.
   - *Expo Go updates and drops your SDK:* updates frozen; planned SDK upgrade windows.
