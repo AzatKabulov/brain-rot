@@ -4,6 +4,7 @@ import type { Db, SqlValue } from './db';
 import { migrate } from './migrations';
 
 const DATABASE_NAME = 'brainrot.db';
+const BACKUP_DATABASE_NAME = 'brainrot.pre-migration.db';
 
 class ExpoDb implements Db {
   /** `nested` is true for the handle given to a transaction body: a transaction inside it simply joins it. */
@@ -39,6 +40,24 @@ class ExpoDb implements Db {
   }
 }
 
+async function copyDatabase(sourceDatabase: SQLite.SQLiteDatabase, destName: string): Promise<void> {
+  const destDatabase = await SQLite.openDatabaseAsync(destName, { useNewConnection: true });
+  try {
+    await SQLite.backupDatabaseAsync({ sourceDatabase, destDatabase });
+  } finally {
+    await destDatabase.closeAsync();
+  }
+}
+
+async function restoreDatabase(backupName: string, destDatabase: SQLite.SQLiteDatabase): Promise<void> {
+  const sourceDatabase = await SQLite.openDatabaseAsync(backupName, { useNewConnection: true });
+  try {
+    await SQLite.backupDatabaseAsync({ sourceDatabase, destDatabase });
+  } finally {
+    await sourceDatabase.closeAsync();
+  }
+}
+
 let opening: Promise<Db> | null = null;
 
 /** The app's single database: opened once per JavaScript runtime (the UI and the background job each get one). */
@@ -47,7 +66,21 @@ export function getDb(): Promise<Db> {
     const database = await SQLite.openDatabaseAsync(DATABASE_NAME);
     await database.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
     const db = new ExpoDb(database);
-    await migrate(db);
+    let backedUp = false;
+    await migrate(db, undefined, {
+      onBeforeUpgrade: async () => {
+        await copyDatabase(database, BACKUP_DATABASE_NAME);
+        backedUp = true;
+      },
+      onUpgradeFailed: async () => {
+        if (!backedUp) return;
+        await restoreDatabase(BACKUP_DATABASE_NAME, database).catch(() => undefined);
+      },
+      onAfterUpgrade: async () => {
+        if (!backedUp) return;
+        await SQLite.deleteDatabaseAsync(BACKUP_DATABASE_NAME).catch(() => undefined);
+      },
+    });
     return db;
   })();
   return opening;

@@ -238,20 +238,56 @@ const MIGRATIONS: string[] = [
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
-/** Applies pending migrations up to `target` (the latest by default). Tests use a lower target to start from an older schema. */
-export async function migrate(db: Db, target: number = SCHEMA_VERSION): Promise<number> {
+export type MigrateOptions = {
+  /** Called before applying pending migrations to an existing database (current > 0), so the caller can back it up. */
+  onBeforeUpgrade?: (fromVersion: number, toVersion: number) => Promise<void>;
+  /** Called if a migration fails after `onBeforeUpgrade`, so the caller can restore the pre-migration backup. */
+  onUpgradeFailed?: (fromVersion: number, toVersion: number, error: unknown) => Promise<void>;
+  /** Called after an upgrade finishes cleanly, so temporary backup files can be removed. */
+  onAfterUpgrade?: (fromVersion: number, toVersion: number) => Promise<void>;
+};
+
+export async function currentSchemaVersion(db: Db): Promise<number> {
   const row = await db.get<{ user_version: number }>('PRAGMA user_version');
-  const current = row?.user_version ?? 0;
+  return row?.user_version ?? 0;
+}
+
+/** Applies pending migrations up to `target` (the latest by default). Tests use a lower target to start from an older schema. */
+export async function migrate(
+  db: Db,
+  target: number = SCHEMA_VERSION,
+  options: MigrateOptions = {},
+): Promise<number> {
+  const current = await currentSchemaVersion(db);
   if (current > SCHEMA_VERSION) {
     throw new Error(
       `The database is from a newer version of the app (schema ${current}, this app knows ${SCHEMA_VERSION}).`,
     );
   }
-  for (let version = current; version < Math.min(target, SCHEMA_VERSION); version++) {
-    await db.transaction(async (tx) => {
-      await tx.exec(MIGRATIONS[version]);
-      await tx.exec(`PRAGMA user_version = ${version + 1}`);
-    });
+  const goal = Math.min(target, SCHEMA_VERSION);
+  if (current >= goal) return current;
+
+  const upgrading = current > 0;
+  if (upgrading && options.onBeforeUpgrade) {
+    await options.onBeforeUpgrade(current, goal);
   }
-  return Math.max(current, Math.min(target, SCHEMA_VERSION));
+
+  try {
+    for (let version = current; version < goal; version++) {
+      await db.transaction(async (tx) => {
+        await tx.exec(MIGRATIONS[version]);
+        await tx.exec(`PRAGMA user_version = ${version + 1}`);
+      });
+    }
+  } catch (error) {
+    if (upgrading && options.onUpgradeFailed) {
+      await options.onUpgradeFailed(current, goal, error);
+    }
+    throw error;
+  }
+
+  if (upgrading && options.onAfterUpgrade) {
+    await options.onAfterUpgrade(current, goal);
+  }
+  return goal;
 }

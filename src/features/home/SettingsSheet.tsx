@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 
+import { showDevTools } from '../../platform/env';
 import { notificationsAllowed, requestNotifications } from '../../platform/permissions';
 import { openUsageAccessSettings } from '../../platform/usage';
 import type { HomeData } from '../../services/home';
@@ -198,68 +199,70 @@ export function SettingsSheet({
         ) : null}
       </Card>
 
-      <Card>
-        <SectionTitle icon="code">Developer tools</SectionTitle>
-        <Small>Measurements and previews used while building the app.</Small>
-        <Row style={{ flexWrap: 'wrap' }}>
-          <Button
-            label="Usage signals"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/usage');
-            }}
-          />
-          <Button
-            label="Focus monitor"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/focus');
-            }}
-          />
-          <Button
-            label="Background job"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/background');
-            }}
-          />
-          <Button
-            label="Brain design"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/brain');
-            }}
-          />
-          <Button
-            label="Plan design"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/plan');
-            }}
-          />
-          <Button
-            label="Home design"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/home');
-            }}
-          />
-          <Button
-            label="Local logs"
-            tone="ghost"
-            onPress={() => {
-              onClose();
-              router.push('/dev/logs');
-            }}
-          />
-        </Row>
-      </Card>
+      {showDevTools() ? (
+        <Card>
+          <SectionTitle icon="code">Developer tools</SectionTitle>
+          <Small>Measurements and previews used while building the app.</Small>
+          <Row style={{ flexWrap: 'wrap' }}>
+            <Button
+              label="Usage signals"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/usage');
+              }}
+            />
+            <Button
+              label="Focus monitor"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/focus');
+              }}
+            />
+            <Button
+              label="Background job"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/background');
+              }}
+            />
+            <Button
+              label="Brain design"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/brain');
+              }}
+            />
+            <Button
+              label="Plan design"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/plan');
+              }}
+            />
+            <Button
+              label="Home design"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/home');
+              }}
+            />
+            <Button
+              label="Local logs"
+              tone="ghost"
+              onPress={() => {
+                onClose();
+                router.push('/dev/logs');
+              }}
+            />
+          </Row>
+        </Card>
+      ) : null}
     </Sheet>
   );
 }

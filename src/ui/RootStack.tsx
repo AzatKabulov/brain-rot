@@ -22,13 +22,7 @@ export function RootStack() {
           options={{ headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: theme.bg } }}
         />
         <Stack.Screen name="plan" options={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }} />
-        <Stack.Screen name="dev/usage" options={{ title: 'Usage signals' }} />
-        <Stack.Screen name="dev/focus" options={{ title: 'Focus monitor' }} />
-        <Stack.Screen name="dev/background" options={{ title: 'Background job' }} />
-        <Stack.Screen name="dev/brain" options={{ title: 'Brain design' }} />
-        <Stack.Screen name="dev/plan" options={{ title: 'Plan design (sample data)' }} />
-        <Stack.Screen name="dev/home" options={{ title: 'Home design (sample data)' }} />
-        <Stack.Screen name="dev/logs" options={{ title: 'Local logs' }} />
+        <Stack.Screen name="dev" options={{ headerShown: false }} />
       </Stack>
     </>
   );
