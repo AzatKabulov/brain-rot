@@ -27,7 +27,7 @@ export type Activity = {
   resource?: Resource;
 };
 
-export const LINKS_VERIFIED_ON = '2026-10-12';
+export const LINKS_VERIFIED_ON = '2026-12-28';
 
 const activity = (
   id: string,
