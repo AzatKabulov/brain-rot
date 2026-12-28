@@ -7,6 +7,7 @@ import { MIN_WINDOW_DAYS, type InsightsData } from '../../services/insights';
 import { useApp } from '../../state/app';
 import { appLabel, formatMinutes } from '../../ui/format';
 import { Body, Card, Divider, Heading, Pill, Row, Sheet, Small, theme } from '../../ui/kit';
+import { color } from '../../ui/theme';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const BAR_HEIGHT = 96;
@@ -62,7 +63,7 @@ function WindowBars({ windows }: { windows: readonly { window: keyof typeof WIND
             <Body>{WINDOW_LABELS[w.window]}</Body>
             <Body style={{ fontWeight: '700' }}>{formatMinutes(w.avgMs)}</Body>
           </Row>
-          <View style={{ height: 8, borderRadius: 4, backgroundColor: '#F6EEEC', overflow: 'hidden' }}>
+          <View style={{ height: 8, borderRadius: 4, backgroundColor: color.track, overflow: 'hidden' }}>
             <View style={{ height: 8, width: `${Math.round((w.avgMs / max) * 100)}%`, backgroundColor: theme.accent }} />
           </View>
         </View>

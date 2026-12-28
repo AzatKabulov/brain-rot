@@ -172,7 +172,8 @@ export function FocusStartSheet({
             accessibilityRole="radio"
             accessibilityLabel={`${r.name}. ${describeRoutine(r)}`}
             accessibilityState={{ selected: active }}
-            onPress={() => setSelectedId(r.id)}>
+            onPress={() => setSelectedId(r.id)}
+            style={{ minHeight: 44 }}>
             <Card tone={active ? 'tint' : 'default'} style={[{ gap: 4 }, active && { borderColor: color.accentStrong, borderWidth: 2 }]}>
               <Row style={{ justifyContent: 'space-between' }}>
                 <Heading>{r.name}</Heading>

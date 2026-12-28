@@ -91,8 +91,8 @@ export default function UsageSignals() {
       <DevScreen>
         <Card title="Tracking unavailable on this device">
           <Body>
-            This build has no usage module. On the iPhone that is expected: it will show synced Android data from Phase
-            4. On Android, install the development build (npm run android) instead of Expo Go.
+            This build has no usage module. On the iPhone that is expected: sign in with the same account to view synced
+            Android data. On Android, install the development build (npm run android) instead of Expo Go.
           </Body>
         </Card>
       </DevScreen>
